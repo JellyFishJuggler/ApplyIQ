@@ -214,11 +214,16 @@ def signup(credentials: Signup, database: Session = Depends(get_db)):
             and existing_user.mail == credentials.mail
             and pwd_hash.verify(credentials.password, existing_user.password)
         ):
+            previousOTP = existing_user.otp
             generatedOTP = str(random.randint(1000,9999))
             existing_user.otp = generatedOTP
-            database.flush()
-            send_otp_email(existing_user.mail, generatedOTP)
             database.commit()
+            try:
+                send_otp_email(existing_user.mail, generatedOTP)
+            except Exception:
+                existing_user.otp = previousOTP
+                database.commit()
+                raise
             return {"signin": "success"}
         return {"error" : "Username taken"}
 
@@ -237,9 +242,13 @@ def signup(credentials: Signup, database: Session = Depends(get_db)):
     )
 
     database.add(newUser)
-    database.flush()
-    send_otp_email(credentials.mail, generatedOTP)
     database.commit()
+    try:
+        send_otp_email(credentials.mail, generatedOTP)
+    except Exception:
+        database.delete(newUser)
+        database.commit()
+        raise
 
     return {"signin" : "success"}
 
