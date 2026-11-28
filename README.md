@@ -158,6 +158,24 @@ Notes before going public:
 - Switching embeddings changes vector dimensions. On startup, collections built with Chroma's default model are detected and rebuilt for Gemini; alternatively delete `$DATA_DIR/chroma_db` once before deploying. Users will need to re-upload documents after that change.
 - If you already have an `./app.db` from older versions, copy it into `$DATA_DIR/app.db` before starting to keep existing accounts.
 
+### Hugging Face Space (Gradio Blank + FastAPI custom UI)
+
+Create a Space with **Gradio → Blank** on CPU basic (2 vCPU / 16 GB / free) and upload this repo's root. Root `app.py` serves the existing FastAPI app — including `index.html` — via uvicorn on port `7860`; `gradio` is in `requirements.txt` for the Space SDK.
+
+Set these under **Settings → Variables and secrets**:
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `DATA_DIR` | Variable | `/tmp/chatbot_data` |
+| `ENV` | Variable | `production` (enables `Secure` cookies on HTTPS) |
+| `GOOGLE_API_KEY` | Secret | Gemini API key |
+| `SECRET_KEY` | Secret | Random signing key (`JWT_SECRET_KEY` also works) |
+| `SMTP_EMAIL`, `SMTP_PASSWORD`, `SMTP_SERVER`, `SMTP_PORT` | Secrets | OTP email settings |
+
+For testing, open the direct subdomain `https://<username>-<space-name>.hf.space` rather than the Space wrapper page: the wrapper embeds the app in an iframe, where browsers may block third-party cookies. The direct URL serves the full-screen custom UI like Render/localhost.
+
+Note: `/tmp/chatbot_data` is ephemeral — accounts, chats, and uploaded documents reset on Space restarts unless persistent storage is attached.
+
 ---
 
 ## 🧭 Roadmap ideas
