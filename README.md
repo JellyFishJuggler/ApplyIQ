@@ -2,40 +2,40 @@
 
 > A warm little AI workspace that remembers your conversations, reads your documents, and helps you get ready for interviews.
 
-**Career Chatbot** is a FastAPI service with a small browser UI, backed by a LangGraph agent. It signs users up with email OTP verification, keeps per-user chat history, indexes uploaded résumés and job descriptions with ChromaDB, and can track job applications — all backed by local SQLite files. No cloud database, no vector DB server to babysit.
+**Career Chatbot** is a FastAPI service with a browser UI served from the same origin, backed by a LangGraph agent using Gemini 2.5 Flash. It signs users up with email OTP verification, keeps per-user chat history, indexes uploaded résumés and job descriptions with ChromaDB (Google `text-embedding-004`), and can track job applications — all backed by local SQLite/vector files under one `DATA_DIR`. No cloud database, no vector DB server, and no local model weights to download.
 
 ---
 
 ## ✨ What it can do
 
-- **Accounts with OTP verification** — signup, 4-digit code by email, JWT auth cookie (`HttpOnly`, 10-minute lifetime), login and logout.
-- **Persistent conversations** — each user gets their own LangGraph thread stored in SQLite, so `/history` survives restarts.
-- **RAG over your documents** — upload `.txt` or `.pdf` files; text is chunked and embedded into a persistent ChromaDB collection, scoped per user.
+- **Accounts with OTP verification** — signup, 4-digit code by email, JWT auth cookie (`HttpOnly`, `SameSite=Lax`, `Secure` in production, 10-minute lifetime), login and logout.
+- **Persistent conversations** — each user gets their own LangGraph thread stored in SQLite, so `/history/{thread_id}` survives restarts.
+- **RAG over your documents** — upload `.txt` or `.pdf` files; text is chunked and embedded with Gemini into a persistent ChromaDB collection, scoped per user.
 - **Career-focused agent tools**
   - `search_career_documents` — find facts in uploaded résumés, cover letters, and JDs.
   - `analyze_jd_match` — compare a résumé against a pasted job description and surface gaps.
   - `generate_interview_questions` — tailored mock questions for a role and focus area.
   - `log_job_application` / `get_job_application` — upsert and list applications with status.
-- **Local-first** — models run through Ollama by default (`qwen2.5:3b`); Google Gemini is available as an alternative in the code.
+- **One persistent directory** — every database and the vector store live under `DATA_DIR`, ready for a mounted volume.
 
 ---
 
 ## 🧩 Architecture at a glance
 
 ```
-index.html (browser UI)
-        │  HTTP + auth cookie
+index.html (served by FastAPI at /, same origin as the API)
+        │  HTTP + auth cookie (no CORS needed)
         ▼
 FastAPI (src/chatbot/api.py)
         │
-        ├── SQLAlchemy ──────────► app.db                 (users, OTP, verification)
-        ├── LangGraph agent ─────► chat_memory.db         (conversation checkpoints)
-        │       ├── LLM via Ollama (qwen2.5:3b)
-        │       └── tools ───────► job_tracker.db         (application statuses)
-        └── RAG ingest/retrieve ─► chroma_db/             (document embeddings)
+        ├── SQLAlchemy ──────────► $DATA_DIR/app.db                 (users, OTP, verification)
+        ├── LangGraph agent ─────► $DATA_DIR/chat_memory.db         (conversation checkpoints)
+        │       ├── LLM: Gemini 2.5 Flash
+        │       └── tools ───────► $DATA_DIR/job_tracker.db         (application statuses)
+        └── RAG ingest/retrieve ─► $DATA_DIR/chroma_db/             (Gemini text-embedding-004)
 ```
 
-The agent is a small state graph: **`llmchatbot → tools → llmchatbot`**, with a conditional edge that only routes through tools when the model asks for one. The username from the auth cookie is used as the graph `thread_id`, which isolates each user's memory, documents, and applications.
+The agent is a small state graph: **`llmchatbot → tools → llmchatbot`**, with a conditional edge that only routes through tools when the model asks for one. The username from the auth cookie is used to scope the graph and each store.
 
 ---
 
@@ -44,12 +44,8 @@ The agent is a small state graph: **`llmchatbot → tools → llmchatbot`**, wit
 ### Prerequisites
 
 - Python 3.14+ and [`uv`](https://docs.astral.sh/uv/)
-- [Ollama](https://ollama.com/) running locally, with the default model pulled:
-
-```bash
-ollama pull qwen2.5:3b
-ollama serve   # skip if Ollama is already running as a service
-```
+- A Google AI Studio API key with Gemini access
+- SMTP credentials for signup OTP emails (Gmail app password works)
 
 ### 1. Install dependencies
 
@@ -59,35 +55,30 @@ uv sync
 
 ### 2. Configure the environment
 
-Create a `.env` file in the project root:
+Copy `.env.example` to `.env` and fill in the values:
 
 ```dotenv
-# Auth: generate with `python -c "import secrets; print(secrets.token_hex(32))"`
-SECRET_KEY=replace-with-a-long-random-string
-
-# Set even when using Ollama: the Gemini client is imported at startup.
-GEMINI_API_KEY=your-gemini-key
-
-# SMTP used to deliver signup OTPs (Gmail works with an app password)
+GOOGLE_API_KEY=your-gemini-api-key
+JWT_SECRET_KEY=replace-with-a-long-random-string
 SMTP_EMAIL=you@gmail.com
 SMTP_PASSWORD=your-app-password
 SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
+DATA_DIR=/var/data          # or leave unset for ~/.local/share/chatbot_data
+ENV=production              # only on HTTPS hosts; omit locally
 ```
 
-> `SMTP_SERVER` and `SMTP_PORT` are optional and default to `smtp.gmail.com:587`. The other four variables are required for signup and startup.
+> `DATA_DIR` is created on startup and holds all five stores. `SMTP_SERVER` and `SMTP_PORT` default to `smtp.gmail.com:587`. Legacy `GEMINI_API_KEY` values are still accepted as a fallback for `GOOGLE_API_KEY`; `SECRET_KEY` is still accepted as a fallback for `JWT_SECRET_KEY`.
 
 ### 3. Start the API
 
 ```bash
-uv run uvicorn chatbot.api:app --reload
+uv run uvicorn src.chatbot.api:app --host 0.0.0.0 --port 8000 --reload
 ```
-
-The API is live at <http://127.0.0.1:8000>; interactive docs are at <http://127.0.0.1:8000/docs>.
 
 ### 4. Open the UI
 
-Open `src/chatbot/index.html` in a browser. It expects the API at `http://127.0.0.1:8000` (the `API_URL` constant near the bottom of the file). Then:
+Visit <http://127.0.0.1:8000>. The UI and API share the same origin, so the `API_URL` constant resolves to `window.location.origin`. Interactive docs are at <http://127.0.0.1:8000/docs> and the health check is at <http://127.0.0.1:8000/health>.
 
 1. **Sign up** with a username, password, and email.
 2. **Verify** the OTP sent to your inbox — verification issues the auth cookie.
@@ -100,7 +91,8 @@ Open `src/chatbot/index.html` in a browser. It expects the API at `http://127.0.
 
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/` | — | Health check (`{"api_status": "live"}`) |
+| `GET` | `/` | — | Serves `index.html` |
+| `GET` | `/health` | — | Health check (`{"api_status": "live"}`) |
 | `POST` | `/signup` | — | Create account, email an OTP |
 | `POST` | `/verify-otp` | — | Verify OTP, set auth cookie |
 | `POST` | `/login` | — | Log in, set auth cookie |
@@ -108,7 +100,10 @@ Open `src/chatbot/index.html` in a browser. It expects the API at `http://127.0.
 | `GET` | `/me` | cookie | Current username |
 | `POST` | `/chat` | cookie | Send a message, get an agent reply |
 | `POST` | `/upload` | cookie | Upload `.txt` / `.pdf` for RAG |
-| `GET` | `/history` | cookie | Full per-user conversation history |
+| `GET` | `/history/{thread_id}` | cookie | Full conversation history for a thread |
+| `POST` | `/threads` | cookie | Start a new chat thread |
+| `GET` | `/threads` | cookie | List the user's threads |
+| `DELETE` | `/user/{user_id}` | cookie | Delete account and all associated data |
 
 Authenticated endpoints read the `access_token` cookie. Buried in the code is also an `HTTPBearer` scheme for future Bearer-token use.
 
@@ -118,38 +113,58 @@ Authenticated endpoints read the `access_token` cookie. Buried in the code is al
 
 ```
 src/chatbot/
-├── api.py           # FastAPI routes, auth, email OTP, file upload
+├── api.py           # FastAPI routes, UI, auth, email OTP, file upload
+├── config.py        # DATA_DIR, production flag, API key normalization
 ├── database.py      # SQLAlchemy engine/session for app.db
 ├── model.py         # User table
-├── llm_model.py     # LangGraph agent, Ollama LLM, SQLite checkpointer
-├── index.html       # Single-page chat UI
+├── llm_model.py     # LangGraph agent, Gemini LLM, SQLite checkpointer
+├── index.html       # Single-page chat UI (served at /)
 └── llm/
-    ├── rag.py       # Chunking, ChromaDB ingest/retrieval
+    ├── rag.py       # Chunking, Gemini embeddings, ChromaDB ingest/retrieval
     └── tools.py     # Career assistant tools + job tracker DB
 ```
 
-Local data lives in `app.db` (project root) and `~/.local/share/chatbot_data/` (`chat_memory.db`, `job_tracker.db`, `chroma_db/`). Databases and `.env` are gitignored.
+All persistent state lives under `DATA_DIR` (default `~/.local/share/chatbot_data/`). Databases and `.env` are gitignored.
 
 ---
 
-## 🔒 Before deploying
+## ☁️ Hosting & deployment
 
-This project is currently tuned for local development:
+Railway, Fly.io, or Render (Web Service + Persistent Disk) all work. Mount the volume at `/var/data` and set `DATA_DIR=/var/data` so all five stores persist together.
 
-- CORS allows all origins and methods (`allow_origins=["*"]`).
-- Auth cookies are issued with `secure=False`, tokens last 10 minutes, and OTPs are 4 digits with no rate limiting.
-- SMTP errors and ingest/retrieval details are printed to the console logs.
+Environment variables to set on the host:
 
-Tighten these settings, add rate limits, and serve the UI over HTTPS before exposing the service publicly.
+| Variable | Purpose |
+| --- | --- |
+| `GOOGLE_API_KEY` | Gemini LLM + embeddings |
+| `JWT_SECRET_KEY` | Strong random string for signing auth cookies |
+| `SMTP_EMAIL`, `SMTP_PASSWORD` | OTP email delivery |
+| `DATA_DIR` | Must match the mounted disk path, e.g. `/var/data` |
+| `ENV` | `production` enables `Secure` auth cookies on HTTPS |
+
+Start command:
+
+```bash
+uvicorn src.chatbot.api:app --host 0.0.0.0 --port $PORT
+```
+
+The included `Dockerfile` installs from the lockfile and honors `$PORT` as well. Build context excludes `.env` and local databases via `.dockerignore`.
+
+Notes before going public:
+
+- The UI is served from the same origin as the API, so CORS middleware is not needed and auth cookies are first-party.
+- Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` when `ENV=production`; `Secure` requires HTTPS.
+- OTPs are 4 digits with no rate limiting — add throttling before exposing the service broadly.
+- Switching embeddings changes vector dimensions. On startup, collections built with Chroma's default model are detected and rebuilt for Gemini; alternatively delete `$DATA_DIR/chroma_db` once before deploying. Users will need to re-upload documents after that change.
+- If you already have an `./app.db` from older versions, copy it into `$DATA_DIR/app.db` before starting to keep existing accounts.
 
 ---
 
 ## 🧭 Roadmap ideas
 
-- Switchable provider (Ollama ↔ Gemini) from configuration.
 - Token-aware document chunking instead of the current 50-word/10-word overlap window.
 - Richer tracker queries (filter by status/company, delete entries).
-- Serving the SPA from FastAPI so there's no hardcoded API URL.
+- Rate limiting for signup and OTP verification.
 
 ---
 

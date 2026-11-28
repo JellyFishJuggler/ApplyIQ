@@ -1,4 +1,3 @@
-import os
 import sqlite3
 from uuid import uuid4
 from datetime import datetime, timezone
@@ -6,10 +5,12 @@ from datetime import datetime, timezone
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
+from .config import DATA_DIR
+
 llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
 
 
-APP_DB_PATH = os.path.expanduser("~/.local/share/chatbot_data/user_memory.db")
+APP_DB_PATH = str(DATA_DIR / "user_memory.db")
 
 
 def init_memory_db():
@@ -42,7 +43,7 @@ def add_memory(user_id: str, fact: str, category: str = "general"):
             )
         else:
             conn.execute(
-                "INSERT INTO user_memories (id, user_id, category, fact, updated_at) VALUES (?, ?, ?, ?)",
+                "INSERT INTO user_memories (user_id, category, fact, updated_at) VALUES (?, ?, ?, ?)",
                 (user_id, category, fact, now)
             ) 
 
@@ -82,12 +83,11 @@ def extract_and_save_memory(user_id:str, filename:str | None, raw_text:str):
 
     summary = response.content.strip()
     if summary:
-        add_memory(user_id=user_id, fact=f"Uploadead '{filename}' : {summary}", category="document")
+        add_memory(user_id=user_id, fact=f"Uploaded '{filename}' : {summary}", category="document")
 
 def delete_user_memories(user_id: str):
     init_memory_db()
     with sqlite3.connect(APP_DB_PATH) as conn:
         conn.execute("DELETE FROM user_memories WHERE user_id = ?", (user_id,))
 
-os.makedirs(os.path.dirname(APP_DB_PATH), exist_ok=True)
 init_memory_db()

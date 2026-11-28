@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Depends, HTTPException, Response, Request, UploadFile, File
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from pwdlib import PasswordHash
@@ -15,13 +16,12 @@ from chatbot.llm_model import delete_user_checkpoints as chat_db
 from chatbot.llm.tools import delete_user_jobs as tool_db
 from chatbot.llm.rag import delete_user_docs as rag_db
 from chatbot.memory import delete_user_memories as memory_db
+from .config import IS_PRODUCTION
 
-
+from pathlib import Path
 from uuid import uuid4
 import jwt
 from datetime import datetime, timezone, timedelta
-
-from fastapi.middleware.cors import CORSMiddleware
 
 from dotenv import load_dotenv
 import os
@@ -38,16 +38,12 @@ from pypdf import PdfReader
 load_dotenv()
 app = FastAPI()
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # Allows all origins for local testing
-    allow_credentials=True,
-    allow_methods=["*"],  # Allows all methods (GET, POST, OPTIONS, etc.)
-    allow_headers=["*"],  # Allows all headers (including Authorization bearer tokens)
-)
+INDEX_HTML = Path(__file__).with_name("index.html")
 
 #python -c "import secrets; print(secrets.token_hex(32))"
-SECRET_KEY = os.getenv('SECRET_KEY')
+SECRET_KEY = os.getenv('JWT_SECRET_KEY') or os.getenv('SECRET_KEY')
+if not SECRET_KEY:
+    raise RuntimeError("JWT_SECRET_KEY must be set to sign access tokens")
 ALGORITHM = 'HS256'
 
 security = HTTPBearer()
@@ -158,8 +154,13 @@ class VerifyOTP(BaseModel):
     username:str
     otp:str
 
-@app.get('/')
-def home():
+@app.get('/', include_in_schema=False)
+def serve_ui():
+    return FileResponse(INDEX_HTML)
+
+
+@app.get('/health', include_in_schema=False)
+def health():
     return {"api_status" : "live"}
 
 @app.get('/me')
@@ -185,7 +186,7 @@ def login(credentials: Login, response: Response, database: Session = Depends(ge
         key='access_token',
         value=encoded_token,
         httponly=True,
-        secure=False,
+        secure=IS_PRODUCTION,
         samesite='lax',
         max_age=600
     )
@@ -198,7 +199,7 @@ def logout(response: Response):
     response.delete_cookie(
         key='access_token',
         httponly=True,
-        secure=False,
+        secure=IS_PRODUCTION,
         samesite='lax'
     )
     return {"logout": "success"}
@@ -263,7 +264,7 @@ def verify_otp(credentials: VerifyOTP, response: Response, database: Session = D
         key='access_token',
         value=encoded_token,
         httponly=True,
-        secure=False,
+        secure=IS_PRODUCTION,
         samesite='lax',
         max_age=600
     )

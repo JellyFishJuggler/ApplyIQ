@@ -13,24 +13,20 @@ from langchain_core.runnables import RunnableConfig
 from dotenv import load_dotenv
 # from pydantic import BaseModel
 from typing_extensions import TypedDict, Annotated
-import os
 
 from src.chatbot.llm.rag import retrieve_context
 from src.chatbot.llm.tools import search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match
 from src.chatbot.memory import get_memory
+from .config import DATA_DIR
 
 load_dotenv()
 
-os.environ['GEMINI_API_KEY'] = os.getenv('GEMINI_API_KEY')
-
 tools = [search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match]
 
-llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0.2)
+llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
 llm = llm.bind_tools(tools)
-DATA_DIR = os.path.expanduser("~/.local/share/chatbot_data")
-os.makedirs(DATA_DIR, exist_ok=True)
 
-CHECKPOINT_DB_PATH = os.path.join(DATA_DIR, "chat_memory.db")
+CHECKPOINT_DB_PATH = str(DATA_DIR / "chat_memory.db")
 connection = sqlite3.connect(CHECKPOINT_DB_PATH, check_same_thread=False)
 model = create_agent(llm)
 memory = SqliteSaver(connection)
