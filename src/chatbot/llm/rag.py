@@ -1,6 +1,12 @@
+from datetime import datetime
 import chromadb
+import os
 
-client = chromadb.PersistentClient(path='/tmp/chroma_db')
+DATA_DIR = os.path.expanduser("~/.local/share/chatbot_data")
+os.makedirs(DATA_DIR, exist_ok=True)
+
+APP_DB_PATH = os.path.join(DATA_DIR, "chroma_db")
+client = chromadb.PersistentClient(path=APP_DB_PATH)
 collection = client.get_or_create_collection(name='user_docs')
 
 
@@ -24,22 +30,31 @@ def ingest_text(text: str, user_id: str, filename: str):
     print(f"[INGEST] user={clean_user!r} | chunks={len(chunks)} | total_in_db={collection.count()}")
 
 
-def retrieve_context(query: str, user_id: str, k: int = 4) -> str:
+def retrieve_context(query: str, user_id: str, filename: str | None = None,k: int = 4) -> str:
     clean_user = str(user_id).strip()
     print(f"[RETRIEVE] user={clean_user!r} | total_in_db={collection.count()}")
+    if filename:
+        where_filter = {"$and": [{"user_id": clean_user}, {"source": filename}]}
+    if not filename:
+        where_filter = {"user_id": clean_user}
 
-    results = collection.query(query_texts=[query], n_results=k, where={"user_id": clean_user})
+    results = collection.query(query_texts=[query], n_results=k, where=where_filter)
 
     if not results["documents"] or not results["documents"][0]:
         print(f"[RETRIEVE] user={clean_user!r} | 0 docs found in collection!")
         return "No context available"
 
+
     docs = results["documents"][0]
     distances = results["distances"][0]
+    metas = results['metadatas'][0]
+    CONTEXT = [doc for doc, dist, meta in zip(docs, distances, metas) if dist < 1.7]
     print(f"[RETRIEVE] distances={distances}")
 
-    CONTEXT = [doc for doc, dist in zip(docs, distances) if dist < 1.7]
     if CONTEXT:
         return "\n---\n".join(CONTEXT)
 
     return "No context available"
+
+def delete_user_docs(user_id: str):
+    collection.delete(where={"user_id": user_id})

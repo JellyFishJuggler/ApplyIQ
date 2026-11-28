@@ -240,6 +240,23 @@
             background: rgba(248, 113, 113, 0.08);
         }
 
+        .delete-btn {
+            background: transparent;
+            border: 1px solid rgba(248, 113, 113, 0.4);
+            color: var(--danger);
+            padding: 6px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .delete-btn:hover {
+            background: rgba(248, 113, 113, 0.12);
+            border-color: var(--danger);
+        }
+
         /* Chat Messages Area */
         #chat-box {
             flex: 1;
@@ -415,6 +432,77 @@
         .send-btn:hover {
             background: var(--accent-hover);
         }
+
+        /* Threads */
+        .thread-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 18px;
+            background: var(--bg-card);
+            border-bottom: 1px solid var(--border-subtle);
+        }
+
+        .new-chat-btn {
+            background: var(--accent);
+            color: #fff;
+            border: none;
+            padding: 7px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 600;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .new-chat-btn:hover {
+            background: var(--accent-hover);
+        }
+
+        .thread-list {
+            display: flex;
+            gap: 6px;
+            flex: 1;
+            min-width: 0;
+            overflow-x: auto;
+            padding-bottom: 2px;
+        }
+
+        .thread-chip {
+            background: var(--bg-main);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-secondary);
+            padding: 6px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            white-space: nowrap;
+            max-width: 150px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .thread-chip:hover {
+            color: var(--text-primary);
+            border-color: var(--accent);
+        }
+
+        .thread-chip.active {
+            background: var(--accent-soft);
+            border-color: var(--accent);
+            color: var(--text-primary);
+        }
+
+        .thread-list::-webkit-scrollbar {
+            height: 4px;
+        }
+
+        .thread-list::-webkit-scrollbar-thumb {
+            background: var(--border-subtle);
+            border-radius: 2px;
+        }
     </style>
 </head>
 
@@ -468,7 +556,13 @@
             <div class="header-right">
                 <span class="user-badge" id="active-user-badge">Signed in</span>
                 <button class="logout-btn" onclick="handleLogout()">Logout</button>
+                <button class="delete-btn" onclick="handleDeleteAccount()">Delete Account</button>
             </div>
+        </div>
+
+        <div class="thread-bar">
+            <button class="new-chat-btn" onclick="handleNewChat()">+ New Chat</button>
+            <div class="thread-list" id="thread-list"></div>
         </div>
 
         <div id="chat-box">
@@ -496,7 +590,11 @@
 
     <script>
         const API_URL = "http://127.0.0.1:8000";
+        const EMPTY_STATE_HTML =
+            `<div class="empty-state" id="empty-state">Upload a <b>.txt</b> or <b>.pdf</b> document below, then ask questions grounded in your files.</div>`;
         let pendingVerificationUsername = "";
+        let currentThreadId = "";
+        let currentUsername = "";
 
         function switchTab(tab) {
             document.getElementById('message').innerText = "";
@@ -536,6 +634,26 @@
             switchTab('login');
         }
 
+        function resetToLoginScreen(statusText = "", isSuccess = false) {
+            document.getElementById('chat-container').classList.add('hidden');
+            document.getElementById('otp-container').classList.add('hidden');
+            document.getElementById('auth-container').classList.remove('hidden');
+            switchTab('login');
+
+            currentThreadId = "";
+            currentUsername = "";
+            document.getElementById('active-user-badge').textContent = "Signed in";
+            document.getElementById('thread-list').innerHTML = "";
+            document.getElementById('upload-file').value = "";
+            updateFileName();
+            showEmptyState();
+            document.getElementById('upload-message').innerText = "";
+
+            const msg = document.getElementById('message');
+            msg.className = isSuccess ? "success" : "";
+            msg.innerText = statusText;
+        }
+
         function appendMessage(text, type) {
             const chatBox = document.getElementById('chat-box');
             const emptyState = document.getElementById('empty-state');
@@ -561,21 +679,97 @@
             }
         }
 
-        async function loadHistory() {
+        function showEmptyState() {
+            document.getElementById('chat-box').innerHTML = EMPTY_STATE_HTML;
+        }
+
+        function renderThreads(threads) {
+            const list = document.getElementById('thread-list');
+            list.innerHTML = "";
+            threads.forEach(thread => {
+                const chip = document.createElement('button');
+                chip.className = 'thread-chip';
+                chip.dataset.threadId = thread.thread_id;
+                chip.textContent = thread.title || 'New Chat';
+                chip.title = thread.title || 'New Chat';
+                chip.classList.toggle('active', thread.thread_id === currentThreadId);
+                chip.onclick = () => selectThread(thread.thread_id);
+                list.appendChild(chip);
+            });
+        }
+
+        async function loadThreads(allowCreate = true) {
             try {
-                const res = await fetch(`${API_URL}/history`, {
+                const res = await fetch(`${API_URL}/threads`, {
+                    credentials: 'include'
+                });
+                if (!res.ok) return;
+
+                const data = await res.json();
+                const threads = data.thread || [];
+
+                if (threads.length === 0) {
+                    if (allowCreate) await handleNewChat();
+                    else renderThreads([]);
+                    return;
+                }
+
+                renderThreads(threads);
+                const selected = threads.find(t => t.thread_id === currentThreadId) || threads[0];
+                await selectThread(selected.thread_id);
+            } catch (err) {
+                console.error("Failed to load threads:", err);
+            }
+        }
+
+        async function handleNewChat() {
+            try {
+                const res = await fetch(`${API_URL}/threads`, {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.thread_id) {
+                    appendMessage(data.detail || "Could not create a new chat.", 'error');
+                    return;
+                }
+
+                currentThreadId = data.thread_id;
+                document.getElementById('chat-input').value = "";
+                showEmptyState();
+                await loadThreads(false);
+            } catch (err) {
+                appendMessage("Failed to create a new chat.", 'error');
+            }
+        }
+
+        async function selectThread(threadId) {
+            currentThreadId = threadId;
+            document.querySelectorAll('.thread-chip').forEach(chip => {
+                chip.classList.toggle('active', chip.dataset.threadId === threadId);
+            });
+            await loadHistory();
+        }
+
+        async function loadHistory() {
+            if (!currentThreadId) return;
+
+            try {
+                const res = await fetch(`${API_URL}/history/${encodeURIComponent(currentThreadId)}`, {
                     credentials: 'include'
                 });
                 if (!res.ok) return;
 
                 const data = await res.json();
                 const history = data.history || [];
-                const chatBox = document.getElementById('chat-box');
-
-                if (history.length > 0) {
-                    chatBox.innerHTML = "";
-                    history.forEach(item => appendMessage(item.content, item.role));
+                if (history.length === 0) {
+                    showEmptyState();
+                    return;
                 }
+
+                const chatBox = document.getElementById('chat-box');
+                chatBox.innerHTML = "";
+                history.forEach(item => appendMessage(item.content, item.role));
             } catch (err) {
                 console.error("Failed to load history:", err);
             }
@@ -677,9 +871,10 @@
             document.getElementById('otp-container').classList.add('hidden');
             document.getElementById('chat-container').classList.remove('hidden');
             if (username) {
+                currentUsername = username;
                 document.getElementById('active-user-badge').textContent = `@${username}`;
             }
-            loadHistory();
+            loadThreads();
         }
 
         async function restoreSession() {
@@ -703,7 +898,7 @@
             const inputField = document.getElementById('chat-input');
             const message = inputField.value;
 
-            if (!message.trim()) return;
+            if (!message.trim() || !currentThreadId) return;
 
             appendMessage(message, 'user');
             inputField.value = "";
@@ -714,7 +909,7 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     credentials: 'include',
-                    body: JSON.stringify({ message })
+                    body: JSON.stringify({ message, thread_id: currentThreadId })
                 });
                 const data = await res.json();
                 typingBubble.remove();
@@ -777,14 +972,36 @@
                 if (!res.ok) {
                     throw new Error(`Logout failed (${res.status}).`);
                 }
-                document.getElementById('chat-container').classList.add('hidden');
-                document.getElementById('auth-container').classList.remove('hidden');
-                document.getElementById('chat-box').innerHTML =
-                    `<div class="empty-state" id="empty-state">Upload a <b>.txt</b> or <b>.pdf</b> document below, then ask questions grounded in your files.</div>`;
-                document.getElementById('message').innerText = "";
-                document.getElementById('upload-message').innerText = "";
+                resetToLoginScreen();
             } catch (err) {
                 appendMessage('Could not log out. Check server connection.', 'error');
+            }
+        }
+
+        async function handleDeleteAccount() {
+            if (!currentUsername) {
+                appendMessage("No account is signed in.", 'error');
+                return;
+            }
+            if (!confirm(`Delete account @${currentUsername} and all its data? This cannot be undone.`)) {
+                return;
+            }
+
+            try {
+                const res = await fetch(`${API_URL}/user/${encodeURIComponent(currentUsername)}`, {
+                    method: 'DELETE',
+                    credentials: 'include'
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    appendMessage(data.detail || "Could not delete the account.", 'error');
+                    return;
+                }
+
+                await fetch(`${API_URL}/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
+                resetToLoginScreen(data.message || "Account deleted.", true);
+            } catch (err) {
+                appendMessage("Failed to reach server.", 'error');
             }
         }
 

@@ -2,13 +2,14 @@ from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
 from src.chatbot.llm.rag import retrieve_context
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Optional
 import sqlite3
+import os
 
-APP_DB_PATH = "/tmp/job_tracker.db"
+JOB_DB_PATH = os.path.expanduser("~/.local/share/chatbot_data/job_tracker.db")
 
 def _init_tracker_db():
-    with sqlite3.connect(APP_DB_PATH) as conn:
+    with sqlite3.connect(JOB_DB_PATH) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS job_applications (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -25,15 +26,16 @@ def _init_tracker_db():
 _init_tracker_db()
 
 @tool(parse_docstring=True)
-def search_career_documents(query: str, config: RunnableConfig) -> str:
+def search_career_documents(config: RunnableConfig, query: str, filename: Optional[str] = "") -> str:
     """Search the user's uploaded resume, cover letters, and job descriptions for specific skills, experience, projects, or metrics.
 
     Use this tool whenever you need factual details from the user's career documents before answering or giving feedback.
 
     Args:
         query: Specific search query targeting skills, roles, projects, education, or job requirements.
+        filename: Optional exact filename to filter results to a specific uploaded document (leave empty to search across all documents).
     """
-    userid = config['configurable']['thread_id']
+    userid = config['configurable']['user_id']
     return retrieve_context(query, userid)
 
 
@@ -47,7 +49,7 @@ def analyze_jd_match(job_description: str, config: RunnableConfig) -> str:
         job_description: Full text or key requirements of the target job posting.
     """
     ...
-    userid = config['configurable']['thread_id']
+    userid = config['configurable']['user_id']
     resume_context = retrieve_context(job_description,userid)
 
     if resume_context == 'No context available':
@@ -71,7 +73,7 @@ def generate_interview_questions(target_role: str, focus_area: str = "technical"
         target_role: The job title the user is preparing for (e.g., "AI/ML Engineer", "Backend Developer").
         focus_area: Interview category to emphasize, such as "technical", "system_design", or "behavioral".
     """
-    userid = config['configurable']['thread_id']
+    userid = config['configurable']['user_id']
     resume_context = retrieve_context(query=f'{target_role} {focus_area} experience project skills')
 
     if resume_context == 'No context available':
@@ -97,11 +99,11 @@ def log_job_application(company: str, role: str, status: Literal['Applied','Inte
         status: Current stage of the application (e.g., "Applied", "Interviewing", "Offer", "Rejected").
     """
 
-    userid = config['configurable']['thread_id']
+    userid = config['configurable']['user_id']
     now_time = datetime.now().strftime("%Y-%m-%d %H:%M")
     # resume_context = retrieve_context(query=f'{company} {role} {status} create or update the application')
 
-    with sqlite3.connect(APP_DB_PATH) as conn:
+    with sqlite3.connect(JOB_DB_PATH) as conn:
         conn.execute(
             """
             INSERT INTO job_applications(user_id, company, role, status, updated_at)
@@ -123,9 +125,9 @@ def get_job_application(config:RunnableConfig):
 
     Use this tool when the user mentions wanting to know all applications they have applied so far to.
     """
-    userid = config['configurable']['thread_id']
+    userid = config['configurable']['user_id']
 
-    with sqlite3.connect(APP_DB_PATH) as conn:
+    with sqlite3.connect(JOB_DB_PATH) as conn:
         rows = conn.execute(
             """
             SELECT company, role, status, updated_at 
@@ -133,7 +135,7 @@ def get_job_application(config:RunnableConfig):
             WHERE user_id = ?
             ORDER BY updated_at DESC         
             """,
-            (userid),
+            (userid,),
         ).fetchall()
 
 
@@ -149,3 +151,9 @@ def get_job_application(config:RunnableConfig):
             f"TRACKED JOB APPLICATIONS:\n{formatted_rows}\n\n"
             "Present these tracked applications clearly to the user."
     )
+
+def delete_user_jobs(user_id: str):
+    if not os.path.exists(JOB_DB_PATH):  # jo variable tools.py:9 par defined hai
+        return
+    with sqlite3.connect(JOB_DB_PATH) as conn:
+        conn.execute("DELETE FROM job_applications WHERE user_id = ?", (user_id,))
