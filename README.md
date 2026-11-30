@@ -2,21 +2,22 @@
 
 > A warm little AI workspace that remembers your conversations, reads your documents, and helps you get ready for interviews.
 
-**Career Chatbot** is a FastAPI service with a browser UI served from the same origin, backed by a LangGraph agent using Gemini 2.5 Flash. It signs users up with email OTP verification, keeps per-user chat history, indexes uploaded résumés and job descriptions with ChromaDB (Google `text-embedding-004`), and can track job applications — all backed by local SQLite/vector files under one `DATA_DIR`. No cloud database, no vector DB server, and no local model weights to download.
+**Career Chatbot** is a FastAPI service with a browser UI served from the same origin, backed by a LangGraph agent using Gemini 2.5 Flash (with an optional local Ollama fallback). It signs users up with email OTP verification, keeps per-user chat history, indexes uploaded résumés and job descriptions with Gemini embeddings in Postgres `pgvector`, and can track job applications — all backed by a single Postgres database. No separate vector DB and no local state files; [Neon](https://neon.tech/) works well as a free hosted database.
 
 ---
 
 ## ✨ What it can do
 
 - **Accounts with OTP verification** — signup, 4-digit code by email, JWT auth cookie (`HttpOnly`, `SameSite=Lax`, `Secure` in production, 10-minute lifetime), login and logout.
-- **Persistent conversations** — each user gets their own LangGraph thread stored in SQLite, so `/history/{thread_id}` survives restarts.
-- **RAG over your documents** — upload `.txt` or `.pdf` files; text is chunked and embedded with Gemini into a persistent ChromaDB collection, scoped per user.
+- **Persistent conversations** — chat threads and LangGraph checkpoints live in Postgres, so `/history/{thread_id}` survives restarts.
+- **RAG over your documents** — upload `.txt` or `.pdf` files; text is chunked, embedded with Gemini (`gemini-embedding-001`, 768 dimensions), and stored in `pgvector`, scoped per user.
+- **Retry-friendly chat UI** — failed messages can be retried, and previous user messages can be resent.
 - **Career-focused agent tools**
   - `search_career_documents` — find facts in uploaded résumés, cover letters, and JDs.
   - `analyze_jd_match` — compare a résumé against a pasted job description and surface gaps.
   - `generate_interview_questions` — tailored mock questions for a role and focus area.
   - `log_job_application` / `get_job_application` — upsert and list applications with status.
-- **One persistent directory** — every database and the vector store live under `DATA_DIR`, ready for a mounted volume.
+- **One database for everything** — users, threads, memories, job applications, document chunks, and agent checkpoints all live in Postgres.
 
 ---
 
@@ -28,14 +29,19 @@ index.html (served by FastAPI at /, same origin as the API)
         ▼
 FastAPI (src/chatbot/api.py)
         │
-        ├── SQLAlchemy ──────────► $DATA_DIR/app.db                 (users, OTP, verification)
-        ├── LangGraph agent ─────► $DATA_DIR/chat_memory.db         (conversation checkpoints)
-        │       ├── LLM: Gemini 2.5 Flash
-        │       └── tools ───────► $DATA_DIR/job_tracker.db         (application statuses)
-        └── RAG ingest/retrieve ─► $DATA_DIR/chroma_db/             (Gemini text-embedding-004)
+        ├── SQLAlchemy ──────────► Postgres (Neon)
+        │                          ├── users, chat_threads
+        │                          ├── user_memories
+        │                          └── job_applications
+        ├── LangGraph agent ─────► PostgresSaver checkpoints (same database)
+        │       ├── LLM: Gemini 2.5 Flash → optional Ollama qwen2.5:7b fallback
+        │       └── tools ───────► job_applications
+        └── RAG ingest/retrieve ─► document_chunks (pgvector, gemini-embedding-001)
 ```
 
-The agent is a small state graph: **`llmchatbot → tools → llmchatbot`**, with a conditional edge that only routes through tools when the model asks for one. The username from the auth cookie is used to scope the graph and each store.
+The agent is a small state graph: **`llmchatbot → tools → llmchatbot`**, with a conditional edge that only routes through tools when the model asks for one. The username from the auth cookie scopes chat threads, memories, documents, and job applications.
+
+Tables are created automatically on startup. The `vector` extension itself must be enabled once in the database (see below).
 
 ---
 
@@ -45,7 +51,9 @@ The agent is a small state graph: **`llmchatbot → tools → llmchatbot`**, wit
 
 - Python 3.14+ and [`uv`](https://docs.astral.sh/uv/)
 - A Google AI Studio API key with Gemini access
+- A Postgres database with the `pgvector` extension (Neon's free tier works)
 - SMTP credentials for signup OTP emails (Gmail app password works)
+- Optional: a running [Ollama](https://ollama.com/) server with `qwen2.5:7b` pulled, if you want the local fallback
 
 ### 1. Install dependencies
 
@@ -53,30 +61,49 @@ The agent is a small state graph: **`llmchatbot → tools → llmchatbot`**, wit
 uv sync
 ```
 
-### 2. Configure the environment
+### 2. Prepare the database
+
+Create a Postgres database (or a Neon project), then enable pgvector once from the SQL editor:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+The application creates its own tables on startup, but it cannot create the extension for you.
+
+If you prefer a local database, the `pgvector/pgvector` Docker image includes the extension:
+
+```bash
+docker run --name chatbot-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d pgvector/pgvector:pg17
+docker exec chatbot-pg psql -U postgres -c "CREATE EXTENSION IF NOT EXISTS vector;"
+```
+
+Local connection string: `postgresql://postgres:postgres@localhost:5432/postgres`.
+
+### 3. Configure the environment
 
 Copy `.env.example` to `.env` and fill in the values:
 
 ```dotenv
 GOOGLE_API_KEY=your-gemini-api-key
 JWT_SECRET_KEY=replace-with-a-long-random-string
+DATABASE_URL=postgresql://user:password@host/db?sslmode=require
 SMTP_EMAIL=you@gmail.com
 SMTP_PASSWORD=your-app-password
 SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
-DATA_DIR=/var/data          # or leave unset for ~/.local/share/chatbot_data
 ENV=production              # only on HTTPS hosts; omit locally
 ```
 
-> `DATA_DIR` is created on startup and holds all five stores. `SMTP_SERVER` and `SMTP_PORT` default to `smtp.gmail.com:587`. Legacy `GEMINI_API_KEY` values are still accepted as a fallback for `GOOGLE_API_KEY`; `SECRET_KEY` is still accepted as a fallback for `JWT_SECRET_KEY`.
+> `DATABASE_URL` accepts both `postgres://` and `postgresql://` URLs and is normalized to the `psycopg` driver automatically. Neon connection strings work as-is; keep `sslmode=require`. Legacy `GEMINI_API_KEY` values are still accepted as a fallback for `GOOGLE_API_KEY`; `SECRET_KEY` is still accepted as a fallback for `JWT_SECRET_KEY`. `SMTP_SERVER` and `SMTP_PORT` default to `smtp.gmail.com:587`.
 
-### 3. Start the API
+### 4. Start the API
 
 ```bash
 uv run uvicorn src.chatbot.api:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-### 4. Open the UI
+### 5. Open the UI
 
 Visit <http://127.0.0.1:8000>. The UI and API share the same origin, so the `API_URL` constant resolves to `window.location.origin`. Interactive docs are at <http://127.0.0.1:8000/docs> and the health check is at <http://127.0.0.1:8000/health>.
 
@@ -112,34 +139,36 @@ Authenticated endpoints read the `access_token` cookie. Buried in the code is al
 ## 📁 Project layout
 
 ```
+app.py                # Hugging Face Space entrypoint (uvicorn on :7860)
 src/chatbot/
-├── api.py           # FastAPI routes, UI, auth, email OTP, file upload
-├── config.py        # DATA_DIR, production flag, API key normalization
-├── database.py      # SQLAlchemy engine/session for app.db
-├── model.py         # User table
-├── llm_model.py     # LangGraph agent, Gemini LLM, SQLite checkpointer
-├── index.html       # Single-page chat UI (served at /)
+├── api.py            # FastAPI routes, UI, auth, email OTP, file upload
+├── config.py         # Production flag and API key normalization
+├── database.py       # SQLAlchemy engine/session for DATABASE_URL (psycopg)
+├── model.py          # User and ChatThread tables
+├── llm_model.py      # LangGraph agent, Gemini → Ollama fallback, Postgres checkpointer
+├── memory.py         # Extracted user memories in Postgres
+├── index.html        # Single-page chat UI (served at /)
 └── llm/
-    ├── rag.py       # Chunking, Gemini embeddings, ChromaDB ingest/retrieval
-    └── tools.py     # Career assistant tools + job tracker DB
+    ├── rag.py        # Chunking, Gemini embeddings, pgvector ingest/retrieval
+    └── tools.py      # Career assistant tools + job tracker tables
 ```
 
-All persistent state lives under `DATA_DIR` (default `~/.local/share/chatbot_data/`). Databases and `.env` are gitignored.
+All persistent state lives in Postgres. `.env` is gitignored.
 
 ---
 
 ## ☁️ Hosting & deployment
 
-Railway, Fly.io, or Render (Web Service + Persistent Disk) all work. Mount the volume at `/var/data` and set `DATA_DIR=/var/data` so all five stores persist together.
+Any host that can reach your Postgres database works — Railway, Render, Fly.io, or a Hugging Face Space. No persistent disk is required because there are no local state files.
 
 Environment variables to set on the host:
 
 | Variable | Purpose |
 | --- | --- |
 | `GOOGLE_API_KEY` | Gemini LLM + embeddings |
+| `DATABASE_URL` | Postgres connection string with pgvector enabled |
 | `JWT_SECRET_KEY` | Strong random string for signing auth cookies |
 | `SMTP_EMAIL`, `SMTP_PASSWORD` | OTP email delivery |
-| `DATA_DIR` | Must match the mounted disk path, e.g. `/var/data` |
 | `ENV` | `production` enables `Secure` auth cookies on HTTPS |
 
 Start command:
@@ -155,8 +184,10 @@ Notes before going public:
 - The UI is served from the same origin as the API, so CORS middleware is not needed and auth cookies are first-party.
 - Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` when `ENV=production`; `Secure` requires HTTPS.
 - OTPs are 4 digits with no rate limiting — add throttling before exposing the service broadly.
-- Switching embeddings changes vector dimensions. On startup, collections built with Chroma's default model are detected and rebuilt for Gemini; alternatively delete `$DATA_DIR/chroma_db` once before deploying. Users will need to re-upload documents after that change.
-- If you already have an `./app.db` from older versions, copy it into `$DATA_DIR/app.db` before starting to keep existing accounts.
+- Enable `pgvector` in the target database before the first boot; startup creates the application tables, not the extension.
+- The embedding column is fixed at 768 dimensions (`gemini-embedding-001`). Changing the embedding model or dimensions requires dropping `document_chunks` and re-uploading documents.
+- Data from older SQLite/ChromaDB versions is not migrated automatically; `app.db`, `chat_memory.db`, `job_tracker.db`, and `chroma_db/` are no longer read.
+- The Ollama fallback is optional. Without a reachable Ollama server and the `qwen2.5:7b` model, Gemini remains the only LLM and its errors surface directly.
 
 ### Hugging Face Space (Gradio Blank + FastAPI custom UI)
 
@@ -166,15 +197,15 @@ Set these under **Settings → Variables and secrets**:
 
 | Name | Kind | Value |
 | --- | --- | --- |
-| `DATA_DIR` | Variable | `/tmp/chatbot_data` |
+| `DATABASE_URL` | Secret | Neon pooled Postgres connection string (pgvector enabled) |
 | `ENV` | Variable | `production` (enables `Secure` cookies on HTTPS) |
 | `GOOGLE_API_KEY` | Secret | Gemini API key |
 | `SECRET_KEY` | Secret | Random signing key (`JWT_SECRET_KEY` also works) |
 | `SMTP_EMAIL`, `SMTP_PASSWORD`, `SMTP_SERVER`, `SMTP_PORT` | Secrets | OTP email settings |
 
-For testing, open the direct subdomain `https://<username>-<space-name>.hf.space` rather than the Space wrapper page: the wrapper embeds the app in an iframe, where browsers may block third-party cookies. The direct URL serves the full-screen custom UI like Render/localhost.
+Run `CREATE EXTENSION IF NOT EXISTS vector;` once in the Neon SQL editor before the first deploy. Because state lives in Neon, accounts, chats, and uploaded documents survive Space restarts.
 
-Note: `/tmp/chatbot_data` is ephemeral — accounts, chats, and uploaded documents reset on Space restarts unless persistent storage is attached.
+For testing, open the direct subdomain `https://<username>-<space-name>.hf.space` rather than the Space wrapper page: the wrapper embeds the app in an iframe, where browsers may block third-party cookies. The direct URL serves the full-screen custom UI like Render/localhost.
 
 ---
 

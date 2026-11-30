@@ -1,10 +1,6 @@
-# import sqlite3
-# from langgraph.checkpoint.sqlite import SqliteSaver
-
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg_pool import ConnectionPool
 
-import langchain
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain.agents import create_agent
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -12,17 +8,13 @@ from langchain_ollama import ChatOllama
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
-# from langgraph.checkpoint.memory import InMemorySaver
 from langchain_core.runnables import RunnableConfig
-# from langgraph.prebuilt import create_react_agent
 from dotenv import load_dotenv
-# from pydantic import BaseModel
 from typing_extensions import TypedDict, Annotated
 
 from src.chatbot.llm.rag import retrieve_context
 from src.chatbot.llm.tools import search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match
 from src.chatbot.memory import get_memory
-from .config import DATA_DIR
 import os
 
 load_dotenv()
@@ -39,7 +31,6 @@ ollama_llm = ollama_llm.bind_tools(tools)
 
 llm = gemini_llm.with_fallbacks([ollama_llm])
 
-# CHECKPOINT_DB_PATH = str(DATA_DIR / "chat_memory.db")
 connection = ConnectionPool(
     conninfo=DB_URL,
     max_size=10,
@@ -125,4 +116,4 @@ def delete_user_checkpoints(thread_ids: list[str]):
     if not thread_ids:
         return
     for tid in thread_ids:
-        memory.delete_thread(tid)  # module-level SqliteSaver instance
+        memory.delete_thread(tid)  # module-level PostgresSaver instance
