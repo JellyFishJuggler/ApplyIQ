@@ -1,73 +1,72 @@
-import sqlite3
-from uuid import uuid4
 from datetime import datetime, timezone
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_ollama import ChatOllama
+from sqlalchemy import Column, DateTime, Integer, String, Text
 
-from .config import DATA_DIR
+from chatbot.database import Base, engine, sessionMaker
 
-llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
+gemini_llm = ChatGoogleGenerativeAI(
+    model="gemini-2.5-flash", temperature=0, max_retries=1
+)
+ollama_llm = ChatOllama(model="qwen2.5:7b", temperature=0)
+llm = gemini_llm.with_fallbacks([ollama_llm])
 
 
-APP_DB_PATH = str(DATA_DIR / "user_memory.db")
+class UserMemory(Base):
+    __tablename__ = "user_memories"
+    __table_args__ = {"extend_existing": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String, index=True, nullable=False)
+    category = Column(String, index=True, nullable=False)
+    fact = Column(Text, nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
 
 
-def init_memory_db():
-    with sqlite3.connect(APP_DB_PATH) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS user_memories (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL,
-                category TEXT NOT NULL,
-                fact TEXT NOT NULL,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
+Base.metadata.create_all(bind=engine)
+
 
 def add_memory(user_id: str, fact: str, category: str = "general"):
-    user_id = user_id.strip()
-    fact = fact.strip()
-    now = datetime.now(timezone.utc).isoformat()
+    clean_user = user_id.strip()
+    clean_fact = fact.strip()
 
-    with sqlite3.connect(APP_DB_PATH) as conn:
-        exists = conn.execute(
-            "SELECT id FROM user_memories WHERE user_id = ? AND fact = ?",
-            (user_id, fact)
-        ).fetchone()
-
-        if exists:
-            conn.execute(
-                "UPDATE user_memories SET updated_at = ? WHERE id = ?",
-                (now, exists[0])
-            )
+    with sessionMaker() as conn:
+        memory_status = (
+            conn.query(UserMemory)
+            .filter(UserMemory.user_id == clean_user, UserMemory.fact == clean_fact)
+            .first()
+        )
+        if memory_status:
+            memory_status.updated_at = datetime.now(timezone.utc)
         else:
-            conn.execute(
-                "INSERT INTO user_memories (user_id, category, fact, updated_at) VALUES (?, ?, ?, ?)",
-                (user_id, category, fact, now)
-            ) 
+            conn.add(
+                UserMemory(
+                    user_id=clean_user, category=category, fact=clean_fact
+                )
+            )
+        conn.commit()
 
-def get_memory(user_id:str) -> str:
 
-    with sqlite3.connect(APP_DB_PATH) as conn:
-        row = conn.execute(
-                f"""
-                SELECT category, fact
-                FROM user_memories
-                WHERE user_id = ?
-                """, (user_id,)
-            ).fetchall()
-
-    if not row:
+def get_memory(user_id: str) -> str:
+    with sessionMaker() as conn:
+        rows = (
+            conn.query(UserMemory.category, UserMemory.fact)
+            .filter(UserMemory.user_id == user_id.strip())
+            .all()
+        )
+        if rows:
+            return "\n".join(f"- [{cat}] {fact}" for cat, fact in rows)
         return "No saved memories yet."
-    return "\n".join(f'-[{cat}] {fact}' for cat, fact in row)
 
 
-def extract_and_save_memory(user_id:str, filename:str | None, raw_text:str):
+def extract_and_save_memory(user_id: str, filename: str | None, raw_text: str):
     raw_text_slice = raw_text[:1500].strip()
-
     if not raw_text_slice:
-        return 
+        return
 
     system_prompt = (
         "You are a metadata extractor. Read the document snippet and output ONLY ONE "
@@ -76,18 +75,28 @@ def extract_and_save_memory(user_id:str, filename:str | None, raw_text:str):
         "and (3) the full names of the candidate or all authors. "
         "Do not include intro phrases, bullet points, or speculation."
     )
-
     human_prompt = f"Filename: {filename}\n\nDocument text:\n{raw_text_slice}"
 
-    response = llm.invoke([SystemMessage(content=system_prompt), HumanMessage(content=human_prompt)])
+    try:
+        response = llm.invoke(
+            [SystemMessage(content=system_prompt), HumanMessage(content=human_prompt)]
+        )
+        summary = response.content.strip()
+    except Exception as e:
+        print(f"[MEMORY WARN] LLM extraction failed, saving fallback summary: {e}")
+        summary = f"Uploaded document '{filename}'."
 
-    summary = response.content.strip()
     if summary:
-        add_memory(user_id=user_id, fact=f"Uploaded '{filename}' : {summary}", category="document")
+        add_memory(
+            user_id=user_id,
+            fact=f"Uploaded '{filename}' : {summary}",
+            category="document",
+        )
+
 
 def delete_user_memories(user_id: str):
-    init_memory_db()
-    with sqlite3.connect(APP_DB_PATH) as conn:
-        conn.execute("DELETE FROM user_memories WHERE user_id = ?", (user_id,))
-
-init_memory_db()
+    with sessionMaker() as conn:
+        conn.query(UserMemory).filter(
+            UserMemory.user_id == user_id.strip()
+        ).delete()
+        conn.commit()

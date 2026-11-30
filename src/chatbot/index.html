@@ -286,6 +286,23 @@
             line-height: 1.5;
         }
 
+        .msg-row {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            max-width: 82%;
+        }
+
+        .msg-row.user {
+            align-self: flex-end;
+            align-items: flex-end;
+        }
+
+        .msg-row.ai {
+            align-self: flex-start;
+            align-items: flex-start;
+        }
+
         .chat-msg {
             max-width: 82%;
             padding: 11px 15px;
@@ -295,6 +312,10 @@
             white-space: pre-wrap;
             word-wrap: break-word;
             animation: fadeIn 0.18s ease-out;
+        }
+
+        .msg-row .chat-msg {
+            max-width: 100%;
         }
 
         @keyframes fadeIn {
@@ -328,6 +349,41 @@
         .typing {
             color: var(--text-secondary);
             font-style: italic;
+        }
+
+        .resend-btn,
+        .retry-btn {
+            background: transparent;
+            border: 1px solid var(--border-subtle);
+            color: var(--text-muted);
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .resend-btn {
+            opacity: 0;
+        }
+
+        .msg-row.user:hover .resend-btn {
+            opacity: 1;
+        }
+
+        .resend-btn:hover {
+            color: var(--text-primary);
+            border-color: var(--accent);
+        }
+
+        .retry-btn {
+            margin-left: 8px;
+            color: var(--danger);
+            border-color: rgba(248, 113, 113, 0.45);
+        }
+
+        .retry-btn:hover {
+            background: rgba(248, 113, 113, 0.16);
         }
 
         /* Bottom Composer + Document Bar */
@@ -654,14 +710,61 @@
             msg.innerText = statusText;
         }
 
-        function appendMessage(text, type) {
+        function normalizeText(val) {
+            if (typeof val === 'string') return val;
+            if (Array.isArray(val)) {
+                return val.map(b => (typeof b === 'object' && b !== null ? (b.text || JSON.stringify(b)) : String(b))).join('');
+            }
+            if (typeof val === 'object' && val !== null) {
+                return val.text || val.content || JSON.stringify(val);
+            }
+            return String(val ?? '');
+        }
+
+        function appendMessage(text, type, retryText = null) {
             const chatBox = document.getElementById('chat-box');
             const emptyState = document.getElementById('empty-state');
             if (emptyState) emptyState.remove();
 
+            const cleanText = normalizeText(text);
+
+            if (type === 'user') {
+                const row = document.createElement('div');
+                row.className = 'msg-row user';
+
+                const div = document.createElement('div');
+                div.className = 'chat-msg user';
+                div.textContent = cleanText;
+
+                const resendBtn = document.createElement('button');
+                resendBtn.type = 'button';
+                resendBtn.className = 'resend-btn';
+                resendBtn.textContent = '↻ Resend';
+                resendBtn.onclick = () => handleChat(cleanText, false);
+
+                row.appendChild(div);
+                row.appendChild(resendBtn);
+                chatBox.appendChild(row);
+                chatBox.scrollTop = chatBox.scrollHeight;
+                return row;
+            }
+
             const div = document.createElement('div');
             div.className = `chat-msg ${type}`;
-            div.textContent = text;
+            div.textContent = cleanText;
+
+            if (type === 'error' && retryText) {
+                const retryBtn = document.createElement('button');
+                retryBtn.type = 'button';
+                retryBtn.className = 'retry-btn';
+                retryBtn.textContent = '↻ Retry';
+                retryBtn.onclick = () => {
+                    div.remove();
+                    handleChat(retryText, true);
+                };
+                div.appendChild(retryBtn);
+            }
+
             chatBox.appendChild(div);
             chatBox.scrollTop = chatBox.scrollHeight;
             return div;
@@ -894,14 +997,19 @@
             }
         }
 
-        async function handleChat() {
+        async function handleChat(overrideMessage = null, isRetry = false) {
             const inputField = document.getElementById('chat-input');
-            const message = inputField.value;
+            const message = overrideMessage !== null ? overrideMessage : inputField.value;
 
             if (!message.trim() || !currentThreadId) return;
 
-            appendMessage(message, 'user');
-            inputField.value = "";
+            if (!isRetry) {
+                appendMessage(message, 'user');
+            }
+            if (overrideMessage === null) {
+                inputField.value = "";
+            }
+
             const typingBubble = appendMessage('Thinking...', 'ai typing');
 
             try {
@@ -911,17 +1019,20 @@
                     credentials: 'include',
                     body: JSON.stringify({ message, thread_id: currentThreadId })
                 });
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
                 typingBubble.remove();
 
                 if (res.ok) {
                     appendMessage(data.AIMessage, 'ai');
                 } else {
-                    appendMessage('Unauthorized or session expired.', 'error');
+                    const errMsg = res.status === 401
+                        ? 'Unauthorized or session expired.'
+                        : (data.detail || `Request failed (${res.status}).`);
+                    appendMessage(errMsg, 'error', message);
                 }
             } catch (err) {
                 typingBubble.remove();
-                appendMessage('Failed to reach server.', 'error');
+                appendMessage('Failed to reach server.', 'error', message);
             }
         }
 

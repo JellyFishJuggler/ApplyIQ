@@ -1,40 +1,43 @@
 from datetime import datetime
-import sqlite3
-import os
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
+from sqlalchemy import Column, Integer, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from chatbot.database import Base, engine, sessionMaker
 from src.chatbot.llm.rag import retrieve_context
-from ..config import DATA_DIR
-
-JOB_DB_PATH = str(DATA_DIR / "job_tracker.db")
 
 
-def _init_tracker_db():
-    with sqlite3.connect(JOB_DB_PATH) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS job_applications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL,
-                company TEXT NOT NULL,
-                role TEXT NOT NULL,
-                status TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                UNIQUE(user_id, company, role)
-            )
-        """)
+class JobApplication(Base):
+    __tablename__ = "job_applications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "company", "role", name="uq_user_company_role"),
+        {"extend_existing": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String, index=True, nullable=False)
+    company = Column(String, nullable=False)
+    role = Column(String, nullable=False)
+    status = Column(String, nullable=False)
+    updated_at = Column(String, nullable=False)
 
 
-_init_tracker_db()
+Base.metadata.create_all(bind=engine)
 
 
 @tool
 def search_career_documents(
     config: RunnableConfig,
-    query: Annotated[str, "Free-text search terms for a skill, project, metric, or requirement."],
-    filename: Annotated[str, "Exact uploaded filename to restrict the search; empty string searches all documents."] = "",
+    query: Annotated[
+        str, "Free-text search terms for a skill, project, metric, or requirement."
+    ],
+    filename: Annotated[
+        str,
+        "Exact uploaded filename to restrict the search; empty string searches all documents.",
+    ] = "",
 ) -> str:
     """Search facts inside the user's uploaded career documents using a free-text query and an optional exact filename.
 
@@ -42,13 +45,15 @@ def search_career_documents(
 
     Do NOT call this just to check which files are uploaded—that information is already in the system prompt—and do not use it for job-application tracking or general advice.
     """
-    userid = config['configurable']['user_id']
+    userid = config["configurable"]["user_id"]
     return retrieve_context(query, userid, filename=filename or None)
 
 
 @tool
 def analyze_jd_match(
-    job_description: Annotated[str, "Full text or key requirements of the target job posting."],
+    job_description: Annotated[
+        str, "Full text or key requirements of the target job posting."
+    ],
     config: RunnableConfig,
 ) -> str:
     """Fetch the user's uploaded resume context and pair it with a pasted job description so the assistant can identify matched skills, missing keywords, and alignment gaps.
@@ -57,11 +62,11 @@ def analyze_jd_match(
 
     Do NOT call this to summarize a resume, list uploaded files, or answer a question that has no target job description.
     """
-    userid = config['configurable']['user_id']
+    userid = config["configurable"]["user_id"]
     resume_context = retrieve_context(job_description, userid)
 
-    if resume_context == 'No context available':
-        return 'No uploaded resume found for this user. Ask the user to upload their resume first.'
+    if resume_context == "No context available":
+        return "No uploaded resume found for this user. Ask the user to upload their resume first."
 
     return (
         f"CANDIDATE RESUME CONTEXT:\n{resume_context}\n\n"
@@ -74,9 +79,13 @@ def analyze_jd_match(
 
 @tool
 def generate_interview_questions(
-    target_role: Annotated[str, "Job title to practice for, e.g. 'Backend Developer'."],
+    target_role: Annotated[
+        str, "Job title to practice for, e.g. 'Backend Developer'."
+    ],
     config: RunnableConfig,
-    focus_area: Annotated[str, "Interview emphasis: 'technical', 'system_design', or 'behavioral'."] = "technical",
+    focus_area: Annotated[
+        str, "Interview emphasis: 'technical', 'system_design', or 'behavioral'."
+    ] = "technical",
 ) -> str:
     """Fetch the user's uploaded experience and projects to build tailored mock interview questions for a target role and focus area.
 
@@ -84,13 +93,13 @@ def generate_interview_questions(
 
     Do NOT call this for general career advice, to list uploaded files, or when the user has not named a role; it returns a clear 'no resume' message when no document context exists.
     """
-    userid = config['configurable']['user_id']
+    userid = config["configurable"]["user_id"]
     resume_context = retrieve_context(
-        query=f'{target_role} {focus_area} experience project skills', user_id=userid
+        query=f"{target_role} {focus_area} experience project skills", user_id=userid
     )
 
-    if resume_context == 'No context available':
-        return 'No uploaded resume found for this user. Ask the user to upload their resume first.'
+    if resume_context == "No context available":
+        return "No uploaded resume found for this user. Ask the user to upload their resume first."
 
     return (
         f"Target Role: \n{target_role}\n\n"
@@ -105,7 +114,7 @@ def log_job_application(
     company: Annotated[str, "Company name, e.g. 'Google'."],
     role: Annotated[str, "Position title, e.g. 'Backend Developer'."],
     status: Annotated[
-        Literal['Applied', 'Interviewing', 'Offer', 'Rejected', 'Ghosted'],
+        Literal["Applied", "Interviewing", "Offer", "Rejected", "Ghosted"],
         "Exactly one of: 'Applied', 'Interviewing', 'Offer', 'Rejected', 'Ghosted' (case-sensitive).",
     ],
     config: RunnableConfig,
@@ -116,19 +125,28 @@ def log_job_application(
 
     Do NOT call this to list applications, to search uploaded documents, or when either the company or the role is missing.
     """
-    userid = config['configurable']['user_id']
+    userid = str(config["configurable"]["user_id"]).strip()
     now_time = datetime.now().strftime("%Y-%m-%d %H:%M")
+    clean_company = company.strip()
+    clean_role = role.strip()
 
-    with sqlite3.connect(JOB_DB_PATH) as conn:
-        conn.execute(
-            """
-            INSERT INTO job_applications(user_id, company, role, status, updated_at)
-            VALUES(?,?,?,?,?)
-            ON CONFLICT(user_id,company,role)
-            DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
-            """,
-            (userid, company.strip(), role.strip(), status, now_time),
+    with sessionMaker() as conn:
+        stmt = (
+            pg_insert(JobApplication)
+            .values(
+                user_id=userid,
+                company=clean_company,
+                role=clean_role,
+                status=status,
+                updated_at=now_time,
+            )
+            .on_conflict_do_update(
+                constraint="uq_user_company_role",
+                set_={"status": status, "updated_at": now_time},
+            )
         )
+        conn.execute(stmt)
+        conn.commit()
 
     return (
         f"Saved in tracker -> Company: {company} | Role: {role} | Status: {status} (Updated: {now_time}). "
@@ -144,18 +162,20 @@ def get_job_application(config: RunnableConfig) -> str:
 
     Do NOT call this to add or change an application, or to search the user's uploaded documents.
     """
-    userid = config['configurable']['user_id']
+    userid = str(config["configurable"]["user_id"]).strip()
 
-    with sqlite3.connect(JOB_DB_PATH) as conn:
-        rows = conn.execute(
-            """
-            SELECT company, role, status, updated_at
-            FROM job_applications
-            WHERE user_id = ?
-            ORDER BY updated_at DESC
-            """,
-            (userid,),
-        ).fetchall()
+    with sessionMaker() as conn:
+        rows = (
+            conn.query(
+                JobApplication.company,
+                JobApplication.role,
+                JobApplication.status,
+                JobApplication.updated_at,
+            )
+            .filter(JobApplication.user_id == userid)
+            .order_by(JobApplication.updated_at.desc())
+            .all()
+        )
 
     if not rows:
         return "No job applications found in the tracker for this user yet."
@@ -166,13 +186,14 @@ def get_job_application(config: RunnableConfig) -> str:
     )
 
     return (
-            f"TRACKED JOB APPLICATIONS:\n{formatted_rows}\n\n"
-            "Present these tracked applications clearly to the user."
+        f"TRACKED JOB APPLICATIONS:\n{formatted_rows}\n\n"
+        "Present these tracked applications clearly to the user."
     )
 
 
 def delete_user_jobs(user_id: str):
-    if not os.path.exists(JOB_DB_PATH):  # jo variable tools.py:9 par defined hai
-        return
-    with sqlite3.connect(JOB_DB_PATH) as conn:
-        conn.execute("DELETE FROM job_applications WHERE user_id = ?", (user_id,))
+    with sessionMaker() as conn:
+        conn.query(JobApplication).filter(
+            JobApplication.user_id == str(user_id).strip()
+        ).delete()
+        conn.commit()

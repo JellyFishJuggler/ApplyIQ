@@ -8,7 +8,7 @@ from chatbot.database import sessionMaker, engine
 import chatbot.model
 from sqlalchemy.orm import Session
 from chatbot.model import User, ChatThread  
-from chatbot.llm_model import _responseChatBot, getHistory
+from chatbot.llm_model import _responseChatBot, getHistory, extract_text
 from src.chatbot.memory import extract_and_save_memory
 from src.chatbot.llm.rag import ingest_text
 
@@ -288,8 +288,7 @@ def verify_otp(credentials: VerifyOTP, response: Response, database: Session = D
 def chat(credentials: Chat, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
 
     userInput = credentials.message
-    response = _responseChatBot(_humanMessage=userInput, user_id=currentUser, thread_id=credentials.thread_id)
-
+    response = _responseChatBot(_humanMessage=userInput, user_id=currentUser, thread_id=credentials.thread_id)    
     thread = database.query(ChatThread).filter(ChatThread.thread_id == credentials.thread_id, ChatThread.user_id == currentUser).first()
 
     if thread:

@@ -1,13 +1,18 @@
-import sqlite3
+# import sqlite3
+# from langgraph.checkpoint.sqlite import SqliteSaver
+
+from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg_pool import ConnectionPool
+
 import langchain
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain.agents import create_agent
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_ollama import ChatOllama
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 # from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.sqlite import SqliteSaver
 from langchain_core.runnables import RunnableConfig
 # from langgraph.prebuilt import create_react_agent
 from dotenv import load_dotenv
@@ -18,18 +23,34 @@ from src.chatbot.llm.rag import retrieve_context
 from src.chatbot.llm.tools import search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match
 from src.chatbot.memory import get_memory
 from .config import DATA_DIR
+import os
 
 load_dotenv()
 
+DB_URL = os.getenv("DATABASE_URL")
+
 tools = [search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match]
 
-llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
-llm = llm.bind_tools(tools)
+gemini_llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
+gemini_llm = gemini_llm.bind_tools(tools)
 
-CHECKPOINT_DB_PATH = str(DATA_DIR / "chat_memory.db")
-connection = sqlite3.connect(CHECKPOINT_DB_PATH, check_same_thread=False)
+ollama_llm = ChatOllama(model='qwen2.5:7b', temperature=0)
+ollama_llm = ollama_llm.bind_tools(tools)
+
+llm = gemini_llm.with_fallbacks([ollama_llm])
+
+# CHECKPOINT_DB_PATH = str(DATA_DIR / "chat_memory.db")
+connection = ConnectionPool(
+    conninfo=DB_URL,
+    max_size=10,
+    kwargs={
+        "autocommit":True,
+        "prepare_threshold":0
+    }
+)
 model = create_agent(llm)
-memory = SqliteSaver(connection)
+memory = PostgresSaver(connection)
+memory.setup()
 
 class State(TypedDict):
     """Messages have the type of list. The add_messages function in the annotation defines how this state should be updated. (in our case it appends messages to the list rather than overwriting them)"""
@@ -82,12 +103,23 @@ graph_builder.add_edge(START, "llmchatbot")
 
 graph = graph_builder.compile(checkpointer=memory)
 
+def extract_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(block.get("text","") if isinstance(block, dict) else str(BlockingIOError) for block in content)
+    if isinstance(content,dict):
+        return content.get("text", str(content))
+    return str(content)
+
+
 def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', chatGraph: StateGraph = graph):
 
     config = {"configurable":{"thread_id":thread_id, "user_id":user_id}}
     response = graph.invoke({"messages":[HumanMessage(_humanMessage)]}, config=config)
     # print(f'Type of response : {type(response)} || Response: {response}')
-    return response["messages"][-1].content
+    content_response = response["messages"][-1].content
+    return extract_text(content_response)
 
 def delete_user_checkpoints(thread_ids: list[str]):
     if not thread_ids:

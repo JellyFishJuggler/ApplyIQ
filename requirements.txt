@@ -1,15 +1,31 @@
-gradio
+# Web framework and server
 fastapi
 uvicorn
-langchain
-langchain_core
-langchain_google_genai
-langgraph
+pydantic
+python-multipart
+
+# Auth
 pyjwt
 pwdlib[argon2]
+
+# LLM / agent stack
+langchain
+langchain-core
+langchain-google-genai
+langchain-ollama
+langgraph
+
+# Postgres / pgvector persistence
 sqlalchemy
-chromadb
-langgraph-checkpoint-sqlite
+psycopg[binary]
+psycopg-pool
+pgvector
+langgraph-checkpoint-postgres
+
+# Config and document ingestion
 python-dotenv
-python-multipart
 pypdf
+typing-extensions
+
+# Required by the Hugging Face Gradio Space SDK (not imported by app code)
+gradio
