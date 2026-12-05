@@ -1,13 +1,14 @@
-from datetime import datetime
-from typing import Annotated, Literal
+from datetime import date, datetime
+from typing import Annotated, Literal, Optional
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from sqlalchemy import Column, Integer, String, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from chatbot.database import Base, engine, sessionMaker
 from src.chatbot.llm.rag import retrieve_context
+from src.chatbot.memory import get_memory, delete_user_memories, add_memory
 
 
 class JobApplication(Base):
@@ -21,11 +22,48 @@ class JobApplication(Base):
     user_id = Column(String, index=True, nullable=False)
     company = Column(String, nullable=False)
     role = Column(String, nullable=False)
+    role_track = Column(String, default="Other")
+    source = Column(String, nullable=True)
+    date_applied = Column(String, nullable=True)
     status = Column(String, nullable=False)
+    contact_referral = Column(String, nullable=True)
+    follow_up_date = Column(String, nullable=True)
+    job_link = Column(Text, nullable=True)
+    notes = Column(Text, nullable=True)
     updated_at = Column(String, nullable=False)
 
-
 Base.metadata.create_all(bind=engine)
+
+def _detect_role_track(role: str) -> str:
+    r = role.lower()
+    if any(k in r for k in ["ux", "ui/", "product design", "experience design"]):
+        return "UX/Design"
+    if any(k in r for k in ["ai", "ml", "machine learning", "deep learning", "genai", "llm", "prompt"]):
+        return "AI/ML"
+    if any(k in r for k in ["data", "analyst", "analytics", "bi "]):
+        return "Data"
+    if any(k in r for k in ["software", "sde", "backend", "frontend", "full stack", "developer", "engineer"]):
+        return "Software"
+    if any(k in r for k in ["product", "business", "growth", "founder"]):
+        return "Product/Biz"
+    return "Other"
+
+
+def _compute_next_action(status: str, date_applied: Optional[str]) -> str:
+    if status in {"Offer", "Rejected", "Ghosted", "Withdrawn"}:
+        return "Closed"
+    if status == "Replied":
+        return "Reply / schedule call"
+    if status in {"Assessment", "Interview"}:
+        return "Prepare & complete round"
+    if status in {"Applied", "Viewed"} and date_applied:
+        try:
+            days = (date.today() - date.fromisoformat(date_applied[:10])).days
+            if days >= 14:
+                return "Send polite follow-up"
+        except ValueError:
+            pass
+    return "Wait for response"
 
 
 @tool
@@ -111,84 +149,138 @@ def generate_interview_questions(
 
 @tool
 def log_job_application(
-    company: Annotated[str, "Company name, e.g. 'Google'."],
-    role: Annotated[str, "Position title, e.g. 'Backend Developer'."],
+    company: Annotated[str, "Company name, e.g. 'Amazon'."],
+    role: Annotated[str, "Position title, e.g. 'AI/ML Intern'."],
     status: Annotated[
-        Literal["Applied", "Interviewing", "Offer", "Rejected", "Ghosted"],
-        "Exactly one of: 'Applied', 'Interviewing', 'Offer', 'Rejected', 'Ghosted' (case-sensitive).",
+        Literal[
+            "Applied",
+            "Viewed",
+            "Replied",
+            "Assessment",
+            "Interview",
+            "Offer",
+            "Rejected",
+            "Ghosted",
+            "Withdrawn",
+            "To Be Sent",
+            "In Progress",
+        ],
+        "Application status matching tracker values.",
     ],
     config: RunnableConfig,
+    source: Annotated[str, "Where applied: 'LinkedIn', 'Cold Email', 'Indeed', 'Company Website', 'Wellfound', 'Naukri', 'Referral', or 'Other'."] = "",
+    date_applied: Annotated[str, "Date applied in YYYY-MM-DD format; leave empty to default to today on new rows."] = "",
+    role_track: Annotated[str, "Track: 'AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', or 'Other'. Leave empty to auto-detect."] = "",
+    contact_referral: Annotated[str, "Recruiter email, referrer name, or contact info."] = "",
+    follow_up_date: Annotated[str, "Planned follow-up date in YYYY-MM-DD format."] = "",
+    job_link: Annotated[str, "URL of the job posting."] = "",
+    notes: Annotated[str, "Extra notes, stipend details, or context."] = "",
 ) -> str:
-    """Create or update one job application in the user's personal tracker from the company, role, and status provided.
-
-    Use ONLY when the user explicitly says they applied, are interviewing, received an offer or rejection, or asks to record or change an application's status.
-
-    Do NOT call this to list applications, to search uploaded documents, or when either the company or the role is missing.
-    """
+    """Create or update one job application in the user's tracker with full metadata (source, date, track, contact, link, notes)."""
     userid = str(config["configurable"]["user_id"]).strip()
     now_time = datetime.now().strftime("%Y-%m-%d %H:%M")
     clean_company = company.strip()
     clean_role = role.strip()
+    resolved_date = date_applied.strip() or date.today().isoformat()
+    resolved_track = role_track.strip() or _detect_role_track(clean_role)
+
+    insert_values = {
+        "user_id": userid,
+        "company": clean_company,
+        "role": clean_role,
+        "role_track": resolved_track,
+        "source": source.strip() or None,
+        "date_applied": resolved_date,
+        "status": status,
+        "contact_referral": contact_referral.strip() or None,
+        "follow_up_date": follow_up_date.strip() or None,
+        "job_link": job_link.strip() or None,
+        "notes": notes.strip() or None,
+        "updated_at": now_time,
+    }
+
+    update_values = {"status": status, "updated_at": now_time}
+    for col in ["source", "date_applied", "role_track", "contact_referral", "follow_up_date", "job_link", "notes"]:
+        if insert_values[col]:
+            update_values[col] = insert_values[col]
 
     with sessionMaker() as conn:
         stmt = (
             pg_insert(JobApplication)
-            .values(
-                user_id=userid,
-                company=clean_company,
-                role=clean_role,
-                status=status,
-                updated_at=now_time,
-            )
+            .values(**insert_values)
             .on_conflict_do_update(
                 constraint="uq_user_company_role",
-                set_={"status": status, "updated_at": now_time},
+                set_=update_values,
             )
         )
         conn.execute(stmt)
         conn.commit()
 
     return (
-        f"Saved in tracker -> Company: {company} | Role: {role} | Status: {status} (Updated: {now_time}). "
-        "Confirm this update clearly to the user."
+        f"Saved in tracker -> {clean_company} | {clean_role} [{resolved_track}] | "
+        f"Status: {status} | Source: {source or 'N/A'} | Applied: {resolved_date}."
     )
 
 
 @tool
-def get_job_application(config: RunnableConfig) -> str:
-    """List all tracked job applications for the user with company, role, status, and last-updated time.
-
-    Use ONLY when the user asks which applications they have applied to or wants to check a tracked application's status.
-
-    Do NOT call this to add or change an application, or to search the user's uploaded documents.
-    """
+def get_job_application(
+    config: RunnableConfig,
+    status_filter: Annotated[str, "Optional status filter (e.g. 'Applied', 'Replied', 'Assessment') or 'active' to hide Rejected/Ghosted/Withdrawn. Empty returns recent applications."] = "",
+    role_track: Annotated[str, "Optional track filter: 'AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', 'Other'."] = "",
+) -> str:
+    """List tracked job applications with company, role, track, source, date applied, days elapsed, status, next action, and notes."""
     userid = str(config["configurable"]["user_id"]).strip()
 
     with sessionMaker() as conn:
-        rows = (
-            conn.query(
-                JobApplication.company,
-                JobApplication.role,
-                JobApplication.status,
-                JobApplication.updated_at,
-            )
-            .filter(JobApplication.user_id == userid)
-            .order_by(JobApplication.updated_at.desc())
-            .all()
-        )
+        q = conn.query(JobApplication).filter(JobApplication.user_id == userid)
+        if status_filter.lower() == "active":
+            q = q.filter(~JobApplication.status.in_(["Rejected", "Ghosted", "Withdrawn"]))
+        elif status_filter.strip():
+            q = q.filter(JobApplication.status.ilike(status_filter.strip()))
+        if role_track.strip():
+            q = q.filter(JobApplication.role_track.ilike(role_track.strip()))
+
+        rows = q.order_by(JobApplication.date_applied.desc().nullslast(), JobApplication.id.desc()).limit(50).all()
 
     if not rows:
-        return "No job applications found in the tracker for this user yet."
+        return "No matching job applications found in the tracker."
 
-    formatted_rows = "\n".join(
-        f"- {company} | {role} | Status: {status} (Updated: {updated_at})"
-        for company, role, status, updated_at in rows
-    )
+    lines = []
+    for r in rows:
+        days_str = ""
+        if r.date_applied:
+            try:
+                days = (date.today() - date.fromisoformat(r.date_applied[:10])).days
+                days_str = f" ({days}d ago)"
+            except ValueError:
+                pass
+        next_act = _compute_next_action(r.status, r.date_applied)
+        lines.append(
+            f"- **{r.company}** | {r.role} [{r.role_track or 'Other'}] | "
+            f"Status: {r.status} | Source: {r.source or '-'} | "
+            f"Applied: {r.date_applied or '-'}{days_str} | Next: {next_act}"
+            + (f" | Contact: {r.contact_referral}" if r.contact_referral else "")
+            + (f" | Notes: {r.notes}" if r.notes else "")
+        )
 
-    return (
-        f"TRACKED JOB APPLICATIONS:\n{formatted_rows}\n\n"
-        "Present these tracked applications clearly to the user."
-    )
+    return "TRACKED JOB APPLICATIONS:\n" + "\n".join(lines)
+
+@tool
+def save_user_memories(config: RunnableConfig, fact: str, category: str = "general"):
+    """Call the add_memory function to save or update a fact associated with a user's long-term memory."""
+
+    if not fact.strip():
+        return "No fact provided to save in memory."
+
+    add_memory(user_id=config["configurable"]["user_id"], fact=fact, category=category)
+    return f'Saved morning memory for user {config["configurable"]["user_id"]} with category "{category}".'
+
+
+@tool
+def delete_user_memories_tool(config: RunnableConfig    ):
+    """Call the delete_user_memories function to delete all saved memory facts for a user."""
+    delete_user_memories(user_id=config["configurable"]["user_id"])
+    return f'Deleted all memories for user {config["configurable"]["user_id"]}.'
 
 
 def delete_user_jobs(user_id: str):

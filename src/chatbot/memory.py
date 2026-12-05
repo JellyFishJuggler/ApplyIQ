@@ -7,6 +7,7 @@ from sqlalchemy import Column, DateTime, Integer, String, Text
 
 from chatbot.database import Base, engine, sessionMaker
 
+
 gemini_llm = ChatGoogleGenerativeAI(
     model="gemini-2.5-flash", temperature=0, max_retries=1
 )
@@ -31,6 +32,7 @@ Base.metadata.create_all(bind=engine)
 
 
 def add_memory(user_id: str, fact: str, category: str = "general"):
+    """Save or update a fact associated with a user's long-term memory."""
     clean_user = user_id.strip()
     clean_fact = fact.strip()
 
@@ -52,6 +54,7 @@ def add_memory(user_id: str, fact: str, category: str = "general"):
 
 
 def get_memory(user_id: str) -> str:
+    """Return all saved memory facts for a user."""
     with sessionMaker() as conn:
         rows = (
             conn.query(UserMemory.category, UserMemory.fact)
@@ -95,6 +98,7 @@ def extract_and_save_memory(user_id: str, filename: str | None, raw_text: str):
 
 
 def delete_user_memories(user_id: str):
+    """Delete all saved memory facts for a user."""
     with sessionMaker() as conn:
         conn.query(UserMemory).filter(
             UserMemory.user_id == user_id.strip()

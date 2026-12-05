@@ -7,28 +7,26 @@
     <title>AI Chat Workspace</title>
     <style>
         :root {
-            --bg-main: #0f1115;
+            --bg-main: #212121;
+            --bg-side: #171717;
             --bg-card: #171a21;
-            --bg-elevated: #21252f;
-            --bg-hover: #2a2f3c;
-            --border-subtle: #2c313d;
+            --bg-elevated: #2f2f2f;
+            --bg-hover: #2a2a2a;
+            --border-subtle: #3a3a3a;
             --accent: #8b5cf6;
             --accent-hover: #7c3aed;
             --accent-soft: rgba(139, 92, 246, 0.14);
-            --text-primary: #f3f4f6;
-            --text-secondary: #9ca3af;
-            --text-muted: #6b7280;
+            --text-primary: #ececec;
+            --text-secondary: #b4b4b4;
+            --text-muted: #8a8a8a;
             --success: #34d399;
             --danger: #f87171;
         }
 
-        * {
-            box-sizing: border-box;
-        }
+        * { box-sizing: border-box; }
 
         body {
-            background-color: var(--bg-main);
-            background-image: radial-gradient(circle at top, #1b1f2a 0%, var(--bg-main) 65%);
+            background: var(--bg-main);
             color: var(--text-primary);
             font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
             display: flex;
@@ -39,6 +37,12 @@
             padding: 16px;
         }
 
+        /* when chat is visible: go full screen */
+        body:has(#chat-container:not(.hidden)) { padding: 0; align-items: stretch; display: block; }
+
+        .hidden { display: none !important; }
+
+        /* ---------- Auth / OTP cards ---------- */
         .container {
             background: var(--bg-card);
             border: 1px solid var(--border-subtle);
@@ -47,517 +51,207 @@
             box-shadow: 0 20px 45px rgba(0, 0, 0, 0.55);
             width: 100%;
             max-width: 400px;
-            transition: max-width 0.25s ease;
         }
 
-        #chat-container {
-            max-width: 680px;
-            padding: 0;
-            overflow: hidden;
-            display: flex;
-            flex-direction: column;
-            height: 84vh;
-            max-height: 760px;
-        }
+        h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; text-align: center; }
+        .subtitle { margin: 0 0 20px; font-size: 13px; color: var(--text-secondary); text-align: center; line-height: 1.4; }
 
-        .hidden {
-            display: none !important;
-        }
-
-        h2 {
-            margin: 0 0 6px;
-            font-size: 20px;
-            font-weight: 600;
-            color: var(--text-primary);
-            text-align: center;
-        }
-
-        .subtitle {
-            margin: 0 0 20px;
-            font-size: 13px;
-            color: var(--text-secondary);
-            text-align: center;
-            line-height: 1.4;
-        }
-
-        /* Tabs */
         .tab {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 6px;
-            background: var(--bg-main);
-            padding: 4px;
-            border-radius: 10px;
-            margin-bottom: 18px;
-            border: 1px solid var(--border-subtle);
+            display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+            background: var(--bg-main); padding: 4px; border-radius: 10px;
+            margin-bottom: 18px; border: 1px solid var(--border-subtle);
         }
-
         .tab button {
-            background: transparent;
-            border: none;
-            color: var(--text-secondary);
-            padding: 9px;
-            cursor: pointer;
-            border-radius: 7px;
-            font-weight: 600;
-            font-size: 13px;
-            transition: all 0.2s ease;
+            background: transparent; border: none; color: var(--text-secondary);
+            padding: 9px; cursor: pointer; border-radius: 7px; font-weight: 600; font-size: 13px; transition: all 0.2s ease;
         }
+        .tab button.active { background: var(--bg-elevated); color: var(--text-primary); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); }
 
-        .tab button.active {
-            background: var(--bg-elevated);
-            color: var(--text-primary);
-            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+        input[type="text"], input[type="email"], input[type="password"] {
+            width: 100%; padding: 11px 13px; margin: 7px 0; background: var(--bg-main);
+            border: 1px solid var(--border-subtle); color: var(--text-primary);
+            border-radius: 9px; font-size: 14px; outline: none; transition: border-color 0.2s, box-shadow 0.2s;
         }
-
-        /* Inputs & Buttons */
-        input[type="text"],
-        input[type="email"],
-        input[type="password"] {
-            width: 100%;
-            padding: 11px 13px;
-            margin: 7px 0;
-            background: var(--bg-main);
-            border: 1px solid var(--border-subtle);
-            color: var(--text-primary);
-            border-radius: 9px;
-            font-size: 14px;
-            outline: none;
-            transition: border-color 0.2s, box-shadow 0.2s;
-        }
-
-        input:focus {
-            border-color: var(--accent);
-            box-shadow: 0 0 0 3px var(--accent-soft);
-        }
+        input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
         button.submit-btn {
-            background: var(--accent);
-            color: #fff;
-            border: none;
-            padding: 11px 16px;
-            width: 100%;
-            font-weight: 600;
-            font-size: 14px;
-            border-radius: 9px;
-            cursor: pointer;
-            margin-top: 10px;
+            background: var(--accent); color: #fff; border: none; padding: 11px 16px; width: 100%;
+            font-weight: 600; font-size: 14px; border-radius: 9px; cursor: pointer; margin-top: 10px;
             transition: background 0.2s, transform 0.1s;
         }
+        button.submit-btn:hover { background: var(--accent-hover); }
+        button.submit-btn:active { transform: scale(0.99); }
+        button.secondary-btn { background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-subtle); }
+        button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 
-        button.submit-btn:hover {
-            background: var(--accent-hover);
+        #message, #otp-message { color: var(--danger); text-align: center; font-size: 13px; margin-top: 12px; min-height: 18px; }
+        .success { color: var(--success) !important; }
+
+        /* ---------- Chat layout (ChatGPT style) ---------- */
+        #chat-container {
+            max-width: none; width: 100%; height: 100vh; padding: 0; margin: 0;
+            border: none; border-radius: 0; box-shadow: none; background: var(--bg-main);
+            display: flex; flex-direction: row; overflow: hidden;
         }
 
-        button.submit-btn:active {
-            transform: scale(0.99);
+        /* Sidebar */
+        .sidebar {
+            width: 268px; flex-shrink: 0; background: var(--bg-side);
+            display: flex; flex-direction: column; padding: 10px; gap: 6px;
+            transition: transform 0.25s ease; z-index: 30;
         }
-
-        button.secondary-btn {
-            background: var(--bg-elevated);
-            color: var(--text-secondary);
-            border: 1px solid var(--border-subtle);
+        .new-chat-btn {
+            display: flex; align-items: center; gap: 8px; width: 100%;
+            background: transparent; color: var(--text-primary); border: none;
+            padding: 10px 12px; border-radius: 10px; font-size: 14px; font-weight: 500;
+            cursor: pointer; text-align: left; transition: background 0.15s;
         }
+        .new-chat-btn:hover { background: var(--bg-elevated); }
+        .side-label { font-size: 12px; font-weight: 600; color: var(--text-muted); padding: 14px 12px 4px; }
 
-        button.secondary-btn:hover {
-            background: var(--bg-hover);
-            color: var(--text-primary);
+        .thread-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+        .thread-chip {
+            display: block; width: 100%; text-align: left; background: transparent; border: none;
+            color: var(--text-primary); padding: 9px 12px; border-radius: 10px; font-size: 14px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: background 0.15s;
         }
+        .thread-chip:hover { background: var(--bg-hover); }
+        .thread-chip.active { background: var(--bg-elevated); }
+        .thread-list::-webkit-scrollbar { width: 6px; }
+        .thread-list::-webkit-scrollbar-thumb { background: var(--border-subtle); border-radius: 3px; }
 
-        #message,
-        #otp-message {
-            color: var(--danger);
-            text-align: center;
-            font-size: 13px;
-            margin-top: 12px;
-            min-height: 18px;
+        .side-footer { border-top: 1px solid var(--border-subtle); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+        .user-badge { font-size: 13px; color: var(--text-secondary); padding: 6px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .logout-btn, .delete-btn {
+            background: transparent; border: none; text-align: left; padding: 9px 12px;
+            border-radius: 10px; font-size: 13px; cursor: pointer; transition: background 0.15s;
         }
+        .logout-btn { color: var(--text-secondary); }
+        .logout-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
+        .delete-btn { color: var(--danger); }
+        .delete-btn:hover { background: rgba(248, 113, 113, 0.1); }
 
-        .success {
-            color: var(--success) !important;
-        }
+        /* Main */
+        .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-main); }
+        .topbar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+        .topbar .title { font-size: 16px; font-weight: 600; color: var(--text-secondary); }
+        .menu-btn { display: none; background: transparent; border: none; color: var(--text-primary); font-size: 20px; cursor: pointer; padding: 2px 8px; border-radius: 8px; }
+        .menu-btn:hover { background: var(--bg-elevated); }
+        .backdrop { display: none; }
 
-        /* Chat Header */
-        .chat-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 16px 20px;
-            background: var(--bg-card);
-            border-bottom: 1px solid var(--border-subtle);
-        }
-
-        .header-left {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .status-dot {
-            width: 9px;
-            height: 9px;
-            border-radius: 50%;
-            background: var(--success);
-            box-shadow: 0 0 8px var(--success);
-        }
-
-        .chat-header h2 {
-            margin: 0;
-            font-size: 16px;
-            text-align: left;
-        }
-
-        .header-right {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .user-badge {
-            font-size: 12px;
-            color: var(--text-secondary);
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-subtle);
-            padding: 5px 10px;
-            border-radius: 999px;
-        }
-
-        .logout-btn {
-            background: transparent;
-            border: 1px solid var(--border-subtle);
-            color: var(--text-secondary);
-            padding: 6px 12px;
-            border-radius: 8px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-
-        .logout-btn:hover {
-            border-color: var(--danger);
-            color: var(--danger);
-            background: rgba(248, 113, 113, 0.08);
-        }
-
-        .delete-btn {
-            background: transparent;
-            border: 1px solid rgba(248, 113, 113, 0.4);
-            color: var(--danger);
-            padding: 6px 12px;
-            border-radius: 8px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-
-        .delete-btn:hover {
-            background: rgba(248, 113, 113, 0.12);
-            border-color: var(--danger);
-        }
-
-        /* Chat Messages Area */
         #chat-box {
-            flex: 1;
-            background: var(--bg-main);
-            padding: 20px;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
+            flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 22px;
+            padding: 16px max(16px, calc((100% - 760px) / 2)) 24px;
         }
+        #chat-box::-webkit-scrollbar { width: 8px; }
+        #chat-box::-webkit-scrollbar-thumb { background: var(--border-subtle); border-radius: 4px; }
 
-        #chat-box::-webkit-scrollbar {
-            width: 6px;
-        }
+        .empty-state { margin: auto; text-align: center; color: var(--text-secondary); font-size: 14px; max-width: 360px; line-height: 1.6; }
+        .empty-state .hero { font-size: 28px; font-weight: 600; color: var(--text-primary); margin-bottom: 10px; }
 
-        #chat-box::-webkit-scrollbar-thumb {
-            background: var(--border-subtle);
-            border-radius: 3px;
-        }
+        .msg-row { display: flex; flex-direction: column; gap: 4px; max-width: 80%; }
+        .msg-row.user { align-self: flex-end; align-items: flex-end; }
+        .msg-row .chat-msg { max-width: 100%; }
 
-        .empty-state {
-            margin: auto;
-            text-align: center;
-            color: var(--text-muted);
-            font-size: 13px;
-            max-width: 300px;
-            line-height: 1.5;
-        }
-
-        .msg-row {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            max-width: 82%;
-        }
-
-        .msg-row.user {
-            align-self: flex-end;
-            align-items: flex-end;
-        }
-
-        .msg-row.ai {
-            align-self: flex-start;
-            align-items: flex-start;
-        }
-
-        .chat-msg {
-            max-width: 82%;
-            padding: 11px 15px;
-            border-radius: 14px;
-            font-size: 14px;
-            line-height: 1.5;
-            white-space: pre-wrap;
-            word-wrap: break-word;
-            animation: fadeIn 0.18s ease-out;
-        }
-
-        .msg-row .chat-msg {
-            max-width: 100%;
-        }
-
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(4px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
+        .chat-msg { font-size: 15px; line-height: 1.65; word-wrap: break-word; animation: fadeIn 0.18s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
         .chat-msg.user {
-            align-self: flex-end;
-            background: var(--accent);
-            color: #fff;
-            border-bottom-right-radius: 4px;
+            background: var(--bg-elevated); color: var(--text-primary);
+            padding: 10px 18px; border-radius: 22px; white-space: pre-wrap;
         }
 
+        /* AI replies: no bubble, avatar on the left */
         .chat-msg.ai {
-            align-self: flex-start;
-            background: var(--bg-elevated);
-            color: var(--text-primary);
-            border: 1px solid var(--border-subtle);
-            border-bottom-left-radius: 4px;
+            align-self: stretch; position: relative; padding: 2px 0 2px 42px;
+            background: none; border: none; color: var(--text-primary); white-space: normal;
         }
-
+        .chat-msg.ai::before {
+            content: "✦"; position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%;
+            background: var(--accent-soft); border: 1px solid var(--accent); color: #c4b5fd;
+            display: flex; align-items: center; justify-content: center; font-size: 14px;
+        }
         .chat-msg.error {
-            align-self: center;
-            background: rgba(248, 113, 113, 0.12);
-            color: var(--danger);
-            border: 1px solid rgba(248, 113, 113, 0.3);
-            font-size: 13px;
+            align-self: center; background: rgba(248, 113, 113, 0.12); color: var(--danger);
+            border: 1px solid rgba(248, 113, 113, 0.3); font-size: 13px; padding: 9px 14px; border-radius: 12px;
         }
+        .typing { color: var(--text-secondary); font-style: italic; }
 
-        .typing {
-            color: var(--text-secondary);
-            font-style: italic;
+        /* Markdown */
+        .chat-msg.ai p { margin: 0 0 10px; }
+        .chat-msg.ai p:last-child { margin-bottom: 0; }
+        .chat-msg.ai h1, .chat-msg.ai h2, .chat-msg.ai h3, .chat-msg.ai h4, .chat-msg.ai h5, .chat-msg.ai h6 { margin: 14px 0 6px; line-height: 1.3; text-align: left; }
+        .chat-msg.ai h1 { font-size: 20px; } .chat-msg.ai h2 { font-size: 18px; } .chat-msg.ai h3 { font-size: 16px; }
+        .chat-msg.ai h4, .chat-msg.ai h5, .chat-msg.ai h6 { font-size: 15px; }
+        .chat-msg.ai ul, .chat-msg.ai ol { margin: 6px 0; padding-left: 22px; }
+        .chat-msg.ai li { margin: 3px 0; }
+        .chat-msg.ai code {
+            background: var(--bg-elevated); border-radius: 5px; padding: 1px 6px; font-size: 13px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         }
+        .chat-msg.ai pre { background: #0d0d0d; border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px 14px; margin: 10px 0; overflow-x: auto; }
+        .chat-msg.ai pre code { background: none; padding: 0; white-space: pre; }
+        .chat-msg.ai blockquote { border-left: 3px solid var(--accent); margin: 8px 0; padding: 2px 12px; color: var(--text-secondary); }
+        .chat-msg.ai a { color: #c4b5fd; text-decoration: underline; }
+        .chat-msg.ai hr { border: none; border-top: 1px solid var(--border-subtle); margin: 12px 0; }
 
-        .resend-btn,
-        .retry-btn {
-            background: transparent;
-            border: 1px solid var(--border-subtle);
-            color: var(--text-muted);
-            font-size: 11px;
-            padding: 2px 8px;
-            border-radius: 6px;
-            cursor: pointer;
-            transition: all 0.15s ease;
+        .resend-btn, .retry-btn {
+            background: transparent; border: 1px solid var(--border-subtle); color: var(--text-muted);
+            font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer; transition: all 0.15s ease;
         }
+        .resend-btn { opacity: 0; }
+        .msg-row.user:hover .resend-btn { opacity: 1; }
+        .resend-btn:hover { color: var(--text-primary); border-color: var(--accent); }
+        .retry-btn { margin-left: 8px; color: var(--danger); border-color: rgba(248, 113, 113, 0.45); }
+        .retry-btn:hover { background: rgba(248, 113, 113, 0.16); }
 
-        .resend-btn {
-            opacity: 0;
+        /* Composer */
+        .chat-footer { padding: 8px max(16px, calc((100% - 760px) / 2)) 12px; background: var(--bg-main); }
+        .file-chip {
+            display: flex; align-items: center; gap: 10px; background: var(--bg-elevated);
+            border-radius: 12px; padding: 8px 12px; margin-bottom: 8px; font-size: 13px;
         }
-
-        .msg-row.user:hover .resend-btn {
-            opacity: 1;
-        }
-
-        .resend-btn:hover {
-            color: var(--text-primary);
-            border-color: var(--accent);
-        }
-
-        .retry-btn {
-            margin-left: 8px;
-            color: var(--danger);
-            border-color: rgba(248, 113, 113, 0.45);
-        }
-
-        .retry-btn:hover {
-            background: rgba(248, 113, 113, 0.16);
-        }
-
-        /* Bottom Composer + Document Bar */
-        .chat-footer {
-            background: var(--bg-card);
-            border-top: 1px solid var(--border-subtle);
-            padding: 14px 18px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        }
-
-        .upload-bar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            background: var(--bg-main);
-            border: 1px dashed var(--border-subtle);
-            padding: 7px 12px;
-            border-radius: 10px;
-        }
-
-        .file-picker-label {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            font-size: 12px;
-            font-weight: 600;
-            color: var(--text-secondary);
-            cursor: pointer;
-            white-space: nowrap;
-        }
-
-        .file-picker-label:hover {
-            color: var(--text-primary);
-        }
-
-        #file-name-display {
-            font-size: 12px;
-            color: var(--text-muted);
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            flex: 1;
-        }
-
+        #file-name-display { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
         .upload-btn {
-            background: var(--bg-elevated);
-            color: var(--text-primary);
-            border: 1px solid var(--border-subtle);
-            padding: 5px 12px;
-            border-radius: 7px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            white-space: nowrap;
-            transition: background 0.2s;
+            background: var(--accent); color: #fff; border: none; padding: 5px 12px;
+            border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.2s;
         }
+        .upload-btn:hover { background: var(--accent-hover); }
+        .chip-x { background: transparent; border: none; color: var(--text-muted); cursor: pointer; font-size: 14px; }
+        .chip-x:hover { color: var(--text-primary); }
+        #upload-message { font-size: 12px; color: var(--danger); margin: 0 4px 6px; }
+        #upload-message:empty { display: none; }
+        #upload-message.success { color: var(--success); }
 
-        .upload-btn:hover {
-            background: var(--accent);
-            border-color: var(--accent);
+        .composer {
+            display: flex; align-items: flex-end; gap: 6px; background: var(--bg-elevated);
+            border-radius: 26px; padding: 8px 8px 8px 12px; border: 1px solid transparent; transition: border-color 0.2s;
         }
-
-        #upload-message {
-            font-size: 12px;
-            color: var(--danger);
-            text-align: right;
-            min-height: 0;
+        .composer:focus-within { border-color: var(--border-subtle); }
+        .attach {
+            width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
+            border-radius: 50%; cursor: pointer; font-size: 18px; flex-shrink: 0; transition: background 0.15s;
         }
-
-        #upload-message:empty {
-            display: none;
+        .attach:hover { background: var(--bg-hover); }
+        #chat-input {
+            flex: 1; resize: none; border: none; outline: none; background: transparent; color: var(--text-primary);
+            font: inherit; font-size: 15px; line-height: 1.5; padding: 7px 4px; max-height: 200px;
         }
-
-        .composer-row {
-            display: flex;
-            gap: 8px;
-            align-items: center;
-        }
-
-        .composer-row input[type="text"] {
-            margin: 0;
-            flex: 1;
-            padding: 12px 14px;
-        }
-
+        #chat-input::placeholder { color: var(--text-muted); }
         .send-btn {
-            background: var(--accent);
-            color: #fff;
-            border: none;
-            padding: 12px 20px;
-            border-radius: 9px;
-            font-weight: 600;
-            font-size: 14px;
-            cursor: pointer;
-            transition: background 0.2s;
-            white-space: nowrap;
+            width: 36px; height: 36px; flex-shrink: 0; border-radius: 50%; border: none;
+            background: var(--text-primary); color: #000; font-size: 18px; font-weight: 700; cursor: pointer; transition: opacity 0.2s;
         }
+        .send-btn:hover { opacity: 0.85; }
+        .disclaimer { text-align: center; font-size: 11.5px; color: var(--text-muted); margin-top: 8px; }
 
-        .send-btn:hover {
-            background: var(--accent-hover);
-        }
-
-        /* Threads */
-        .thread-bar {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 10px 18px;
-            background: var(--bg-card);
-            border-bottom: 1px solid var(--border-subtle);
-        }
-
-        .new-chat-btn {
-            background: var(--accent);
-            color: #fff;
-            border: none;
-            padding: 7px 12px;
-            border-radius: 8px;
-            font-size: 12px;
-            font-weight: 600;
-            white-space: nowrap;
-            cursor: pointer;
-            transition: background 0.2s;
-        }
-
-        .new-chat-btn:hover {
-            background: var(--accent-hover);
-        }
-
-        .thread-list {
-            display: flex;
-            gap: 6px;
-            flex: 1;
-            min-width: 0;
-            overflow-x: auto;
-            padding-bottom: 2px;
-        }
-
-        .thread-chip {
-            background: var(--bg-main);
-            border: 1px solid var(--border-subtle);
-            color: var(--text-secondary);
-            padding: 6px 10px;
-            border-radius: 999px;
-            font-size: 12px;
-            white-space: nowrap;
-            max-width: 150px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-
-        .thread-chip:hover {
-            color: var(--text-primary);
-            border-color: var(--accent);
-        }
-
-        .thread-chip.active {
-            background: var(--accent-soft);
-            border-color: var(--accent);
-            color: var(--text-primary);
-        }
-
-        .thread-list::-webkit-scrollbar {
-            height: 4px;
-        }
-
-        .thread-list::-webkit-scrollbar-thumb {
-            background: var(--border-subtle);
-            border-radius: 2px;
+        /* Mobile */
+        @media (max-width: 760px) {
+            .sidebar { position: fixed; top: 0; bottom: 0; left: 0; transform: translateX(-100%); }
+            .sidebar.open { transform: none; }
+            .menu-btn { display: block; }
+            .backdrop.show { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 20; }
+            .msg-row { max-width: 92%; }
         }
     </style>
 </head>
@@ -604,53 +298,79 @@
 
     <!-- Chat Interface -->
     <div class="container hidden" id="chat-container">
-        <div class="chat-header">
-            <div class="header-left">
-                <span class="status-dot"></span>
-                <h2>Knowledge Assistant</h2>
-            </div>
-            <div class="header-right">
-                <span class="user-badge" id="active-user-badge">Signed in</span>
-                <button class="logout-btn" onclick="handleLogout()">Logout</button>
-                <button class="delete-btn" onclick="handleDeleteAccount()">Delete Account</button>
-            </div>
-        </div>
-
-        <div class="thread-bar">
-            <button class="new-chat-btn" onclick="handleNewChat()">+ New Chat</button>
+        <aside class="sidebar" id="sidebar">
+            <button class="new-chat-btn" onclick="handleNewChat(); closeSidebar()">✎ New chat</button>
+            <div class="side-label">Chats</div>
             <div class="thread-list" id="thread-list"></div>
-        </div>
-
-        <div id="chat-box">
-            <div class="empty-state" id="empty-state">
-                Upload a <b>.txt</b> or <b>.pdf</b> document below, then ask questions grounded in your files.
+            <div class="side-footer">
+                <div class="user-badge" id="active-user-badge">Signed in</div>
+                <button class="logout-btn" onclick="handleLogout()">Log out</button>
+                <button class="delete-btn" onclick="handleDeleteAccount()">Delete account</button>
             </div>
-        </div>
+        </aside>
+        <div class="backdrop" id="backdrop" onclick="closeSidebar()"></div>
 
-        <div class="chat-footer">
-            <div class="upload-bar">
-                <label class="file-picker-label" for="upload-file">📎 Choose Doc</label>
-                <input type="file" id="upload-file" accept=".txt,.pdf" class="hidden" onchange="updateFileName()">
-                <span id="file-name-display">No file selected (.txt, .pdf)</span>
-                <button class="upload-btn" onclick="handleUpload()">Upload</button>
+        <main class="main">
+            <div class="topbar">
+                <button class="menu-btn" onclick="toggleSidebar()" aria-label="Menu">☰</button>
+                <span class="title">Knowledge Assistant</span>
             </div>
-            <div id="upload-message"></div>
 
-            <div class="composer-row">
-                <input type="text" id="chat-input" placeholder="Ask something about your documents..."
-                    onkeydown="if(event.key === 'Enter') handleChat()">
-                <button class="send-btn" onclick="handleChat()">Send</button>
+            <div id="chat-box">
+                <div class="empty-state" id="empty-state">
+                    <div class="hero">What can I help with?</div>
+                    Upload a <b>.txt</b> or <b>.pdf</b> using the 📎 button, then ask questions grounded in your files.
+                </div>
             </div>
-        </div>
+
+            <div class="chat-footer">
+                <div class="file-chip hidden" id="file-chip">
+                    <span>📄</span>
+                    <span id="file-name-display"></span>
+                    <button class="upload-btn" onclick="handleUpload()">Upload</button>
+                    <button class="chip-x" onclick="clearFile()" aria-label="Remove file">✕</button>
+                </div>
+                <div id="upload-message"></div>
+
+                <div class="composer">
+                    <label class="attach" for="upload-file" title="Attach .txt or .pdf">📎</label>
+                    <input type="file" id="upload-file" accept=".txt,.pdf" class="hidden" onchange="updateFileName()">
+                    <textarea id="chat-input" rows="1" placeholder="Ask anything about your documents..."
+                        oninput="autoGrow()"
+                        onkeydown="if(event.key === 'Enter' && !event.shiftKey){ event.preventDefault(); handleChat(); }"></textarea>
+                    <button class="send-btn" onclick="handleChat()" aria-label="Send">↑</button>
+                </div>
+                <div class="disclaimer">Answers are generated from your uploaded documents. Shift + Enter for a new line.</div>
+            </div>
+        </main>
     </div>
 
     <script>
-        const API_URL = window.location.origin;
+        // When opened via VS Code Live Server (or file://), point API calls to the FastAPI backend.
+        const API_URL = (window.location.port === '5500' || window.location.protocol === 'file:')
+            ? 'http://127.0.0.1:8000'
+            : window.location.origin;
         const EMPTY_STATE_HTML =
-            `<div class="empty-state" id="empty-state">Upload a <b>.txt</b> or <b>.pdf</b> document below, then ask questions grounded in your files.</div>`;
+            `<div class="empty-state" id="empty-state"><div class="hero">What can I help with?</div>Upload a <b>.txt</b> or <b>.pdf</b> using the 📎 button, then ask questions grounded in your files.</div>`;
         let pendingVerificationUsername = "";
         let currentThreadId = "";
         let currentUsername = "";
+
+        function toggleSidebar() {
+            document.getElementById('sidebar').classList.toggle('open');
+            document.getElementById('backdrop').classList.toggle('show');
+        }
+
+        function closeSidebar() {
+            document.getElementById('sidebar').classList.remove('open');
+            document.getElementById('backdrop').classList.remove('show');
+        }
+
+        function autoGrow() {
+            const el = document.getElementById('chat-input');
+            el.style.height = 'auto';
+            el.style.height = Math.min(el.scrollHeight, 200) + 'px';
+        }
 
         function switchTab(tab) {
             document.getElementById('message').innerText = "";
@@ -695,6 +415,7 @@
             document.getElementById('otp-container').classList.add('hidden');
             document.getElementById('auth-container').classList.remove('hidden');
             switchTab('login');
+            closeSidebar();
 
             currentThreadId = "";
             currentUsername = "";
@@ -719,6 +440,138 @@
                 return val.text || val.content || JSON.stringify(val);
             }
             return String(val ?? '');
+        }
+
+        function escapeHtml(text) {
+            return String(text)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function renderMarkdown(raw) {
+            const codeBlocks = [];
+            const inlineCodes = [];
+
+            // Escape first so LLM output can never inject HTML.
+            let text = escapeHtml(raw ?? '');
+
+            text = text.replace(/```[^\n]*\n([\s\S]*?)```/g, (match, code) => {
+                codeBlocks.push(code.replace(/\n$/, ''));
+                return `\n\u0000CB${codeBlocks.length - 1}\u0000\n`;
+            });
+
+            text = text.replace(/`([^`\n]+)`/g, (match, code) => {
+                inlineCodes.push(code);
+                return `\u0000IC${inlineCodes.length - 1}\u0000`;
+            });
+
+            const inline = (value) => value
+                .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+                .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+                .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+                .replace(/(^|[^_])_([^_\n]+)_/g, '$1<em>$2</em>')
+                .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+                .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+                    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+
+            const lines = text.split('\n');
+            const html = [];
+            let paragraph = [];
+            let listType = null;
+
+            const flushParagraph = () => {
+                if (paragraph.length) {
+                    html.push(`<p>${paragraph.map(inline).join('<br>')}</p>`);
+                    paragraph = [];
+                }
+            };
+
+            const closeList = () => {
+                if (listType) {
+                    html.push(`</${listType}>`);
+                    listType = null;
+                }
+            };
+
+            const openList = (type) => {
+                if (listType !== type) {
+                    closeList();
+                    html.push(`<${type}>`);
+                    listType = type;
+                }
+            };
+
+            for (const line of lines) {
+                const trimmed = line.trim();
+
+                if (!trimmed) {
+                    flushParagraph();
+                    closeList();
+                    continue;
+                }
+
+                const codeBlock = trimmed.match(/^\u0000CB(\d+)\u0000$/);
+                if (codeBlock) {
+                    flushParagraph();
+                    closeList();
+                    html.push(`<pre><code>${codeBlocks[Number(codeBlock[1])]}</code></pre>`);
+                    continue;
+                }
+
+                const heading = trimmed.match(/^(#{1,6})\s+(.*)$/);
+                if (heading) {
+                    flushParagraph();
+                    closeList();
+                    const level = heading[1].length;
+                    html.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+                    continue;
+                }
+
+                if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+                    flushParagraph();
+                    closeList();
+                    html.push('<hr>');
+                    continue;
+                }
+
+                const quote = trimmed.match(/^&gt;\s?(.*)$/);
+                if (quote) {
+                    flushParagraph();
+                    closeList();
+                    html.push(`<blockquote>${inline(quote[1])}</blockquote>`);
+                    continue;
+                }
+
+                const ul = trimmed.match(/^[-*+]\s+(.*)$/);
+                if (ul) {
+                    flushParagraph();
+                    openList('ul');
+                    html.push(`<li>${inline(ul[1])}</li>`);
+                    continue;
+                }
+
+                const ol = trimmed.match(/^\d+[.)]\s+(.*)$/);
+                if (ol) {
+                    flushParagraph();
+                    openList('ol');
+                    html.push(`<li>${inline(ol[1])}</li>`);
+                    continue;
+                }
+
+                closeList();
+                paragraph.push(trimmed);
+            }
+
+            flushParagraph();
+            closeList();
+
+            return html
+                .join('\n')
+                .replace(/\u0000CB(\d+)\u0000/g, (match, i) => `<pre><code>${codeBlocks[Number(i)]}</code></pre>`)
+                .replace(/\u0000IC(\d+)\u0000/g, (match, i) => `<code>${inlineCodes[Number(i)]}</code>`);
         }
 
         function appendMessage(text, type, retryText = null) {
@@ -751,7 +604,11 @@
 
             const div = document.createElement('div');
             div.className = `chat-msg ${type}`;
-            div.textContent = cleanText;
+            if (type === 'ai') {
+                div.innerHTML = renderMarkdown(cleanText);
+            } else {
+                div.textContent = cleanText;
+            }
 
             if (type === 'error' && retryText) {
                 const retryBtn = document.createElement('button');
@@ -773,13 +630,20 @@
         function updateFileName() {
             const fileInput = document.getElementById('upload-file');
             const display = document.getElementById('file-name-display');
+            const chip = document.getElementById('file-chip');
             if (fileInput.files && fileInput.files[0]) {
                 display.textContent = fileInput.files[0].name;
-                display.style.color = "var(--text-primary)";
+                chip.classList.remove('hidden');
+                document.getElementById('upload-message').innerText = "";
             } else {
-                display.textContent = "No file selected (.txt, .pdf)";
-                display.style.color = "var(--text-muted)";
+                display.textContent = "";
+                chip.classList.add('hidden');
             }
+        }
+
+        function clearFile() {
+            document.getElementById('upload-file').value = "";
+            updateFileName();
         }
 
         function showEmptyState() {
@@ -796,7 +660,7 @@
                 chip.textContent = thread.title || 'New Chat';
                 chip.title = thread.title || 'New Chat';
                 chip.classList.toggle('active', thread.thread_id === currentThreadId);
-                chip.onclick = () => selectThread(thread.thread_id);
+                chip.onclick = () => { selectThread(thread.thread_id); closeSidebar(); };
                 list.appendChild(chip);
             });
         }
@@ -838,7 +702,9 @@
                 }
 
                 currentThreadId = data.thread_id;
-                document.getElementById('chat-input').value = "";
+                const input = document.getElementById('chat-input');
+                input.value = "";
+                autoGrow();
                 showEmptyState();
                 await loadThreads(false);
             } catch (err) {
@@ -1008,6 +874,7 @@
             }
             if (overrideMessage === null) {
                 inputField.value = "";
+                autoGrow();
             }
 
             const typingBubble = appendMessage('Thinking...', 'ai typing');
@@ -1064,6 +931,8 @@
                     msg.innerText = data.message || `${file.name} uploaded.`;
                     fileInput.value = "";
                     updateFileName();
+                    // updateFileName clears the message, so set it again
+                    msg.innerText = data.message || `${file.name} uploaded.`;
                 } else {
                     msg.className = "";
                     msg.innerText = data.detail || data.message || "Upload failed.";

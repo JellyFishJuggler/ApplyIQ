@@ -12,16 +12,18 @@ from langchain_core.runnables import RunnableConfig
 from dotenv import load_dotenv
 from typing_extensions import TypedDict, Annotated
 
+from chatbot.memory import delete_user_memories
+from chatbot.memory import delete_user_memories
 from src.chatbot.llm.rag import retrieve_context
-from src.chatbot.llm.tools import search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match
-from src.chatbot.memory import get_memory
+from src.chatbot.llm.tools import search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool
+from src.chatbot.memory import get_memory, delete_user_memories, add_memory
 import os
 
 load_dotenv()
 
 DB_URL = os.getenv("DATABASE_URL")
 
-tools = [search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match]
+tools = [search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool]
 
 gemini_llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
 gemini_llm = gemini_llm.bind_tools(tools)

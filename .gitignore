@@ -20,6 +20,8 @@ env/
 .env
 .env.*
 !.env.example
+/credentials/
+tinder-clone-84ab5-d13759f9f2ea.json
 
 # Local SQLite databases
 *.db

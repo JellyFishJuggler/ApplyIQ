@@ -21,4 +21,4 @@ class ChatThread(Base):
     thread_id = Column(String, primary_key=True, index=True)
     user_id = Column(String, index=True, nullable=False)
     title = Column(String, default='New Chat', nullable=False)
-    updated_at = Column(DateTime, default=datetime.now(timezone.utc), onupdate=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.now(timezone.utc), onupdate=datetime.now(timezone.utc))

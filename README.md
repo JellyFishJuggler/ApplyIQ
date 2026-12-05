@@ -2,7 +2,7 @@
 
 > A warm little AI workspace that remembers your conversations, reads your documents, and helps you get ready for interviews.
 
-**Career Chatbot** is a FastAPI service with a browser UI served from the same origin, backed by a LangGraph agent using Gemini 2.5 Flash (with an optional local Ollama fallback). It signs users up with email OTP verification, keeps per-user chat history, indexes uploaded résumés and job descriptions with Gemini embeddings in Postgres `pgvector`, and can track job applications — all backed by a single Postgres database. No separate vector DB and no local state files; [Neon](https://neon.tech/) works well as a free hosted database.
+**Career Chatbot** is a FastAPI service with a browser UI served from the same origin, backed by a LangGraph agent using Gemini 2.5 Flash (with an optional local Ollama fallback). It signs users up with email OTP verification, keeps per-user chat history and long-term memories, indexes uploaded résumés and job descriptions with Gemini embeddings in Postgres `pgvector`, and can track job applications — all backed by a single Postgres database. No separate vector DB and no local state files; [Neon](https://neon.tech/) works well as a free hosted database.
 
 ---
 
@@ -10,14 +10,17 @@
 
 - **Accounts with OTP verification** — signup, 4-digit code by email, JWT auth cookie (`HttpOnly`, `SameSite=Lax`, `Secure` in production, 10-minute lifetime), login and logout.
 - **Persistent conversations** — chat threads and LangGraph checkpoints live in Postgres, so `/history/{thread_id}` survives restarts.
-- **RAG over your documents** — upload `.txt` or `.pdf` files; text is chunked, embedded with Gemini (`gemini-embedding-001`, 768 dimensions), and stored in `pgvector`, scoped per user.
-- **Retry-friendly chat UI** — failed messages can be retried, and previous user messages can be resent.
+- **RAG over your documents** — upload `.txt` or `.pdf` files; text is chunked, embedded with Gemini (`gemini-embedding-001`, 768 dimensions), stored in `pgvector` per user, and summarised into a long-term memory fact.
+- **Long-term user memories** — upload summaries and explicit facts live in `user_memories`; the agent can read them in its system prompt and save or clear them on request (`save_user_memories`, `delete_user_memories_tool`).
+- **Full chat workspace** — Markdown-rendered replies, a sidebar of chat threads with instant history, resend/retry for failed messages, and account deletion from the UI.
 - **Career-focused agent tools**
-  - `search_career_documents` — find facts in uploaded résumés, cover letters, and JDs.
+  - `search_career_documents` — find facts in uploaded résumés, cover letters, and JDs, optionally scoped to one filename.
   - `analyze_jd_match` — compare a résumé against a pasted job description and surface gaps.
   - `generate_interview_questions` — tailored mock questions for a role and focus area.
-  - `log_job_application` / `get_job_application` — upsert and list applications with status.
-- **One database for everything** — users, threads, memories, job applications, document chunks, and agent checkpoints all live in Postgres.
+  - `log_job_application` — upsert an application with status, source, applied/follow-up dates, role track, contact, link, and notes.
+  - `get_job_application` — list applications with days elapsed and a suggested next action; filter by status (`active` hides closed ones) or role track.
+  - `save_user_memories` / `delete_user_memories_tool` — manage the user's long-term memory.
+- **One database for everything** — users, threads, memories, job applications, document chunks, and agent checkpoints all live in Postgres. Existing tracker spreadsheets can be bulk-imported from Google Sheets.
 
 ---
 
@@ -25,7 +28,7 @@
 
 ```
 index.html (served by FastAPI at /, same origin as the API)
-        │  HTTP + auth cookie (no CORS needed)
+        │  HTTP + auth cookie (same origin; CORS only for Live Server)
         ▼
 FastAPI (src/chatbot/api.py)
         │
@@ -35,7 +38,7 @@ FastAPI (src/chatbot/api.py)
         │                          └── job_applications
         ├── LangGraph agent ─────► PostgresSaver checkpoints (same database)
         │       ├── LLM: Gemini 2.5 Flash → optional Ollama qwen2.5:7b fallback
-        │       └── tools ───────► job_applications
+        │       └── tools ───────► job_applications, user_memories
         └── RAG ingest/retrieve ─► document_chunks (pgvector, gemini-embedding-001)
 ```
 
@@ -93,9 +96,29 @@ SMTP_PASSWORD=your-app-password
 SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
 ENV=production              # only on HTTPS hosts; omit locally
+
+# Optional: only needed by import_tracker.py
+GOOGLE_APPLICATION_CREDENTIALS=credentials/google-sheets-service-account.json
 ```
 
 > `DATABASE_URL` accepts both `postgres://` and `postgresql://` URLs and is normalized to the `psycopg` driver automatically. Neon connection strings work as-is; keep `sslmode=require`. Legacy `GEMINI_API_KEY` values are still accepted as a fallback for `GOOGLE_API_KEY`; `SECRET_KEY` is still accepted as a fallback for `JWT_SECRET_KEY`. `SMTP_SERVER` and `SMTP_PORT` default to `smtp.gmail.com:587`.
+
+### Import job applications from Google Sheets
+
+`import_tracker.py` reads the `Applications` tab (column headers on row 4) of the configured private Google Sheet and upserts its rows into PostgreSQL. To authorize it:
+
+1. Enable the Google Sheets API in a Google Cloud project and create a service account.
+2. Save its JSON key as `credentials/google-sheets-service-account.json` (this directory is ignored by Git).
+3. Share the sheet with the service account's `client_email` as a viewer.
+4. Set `GOOGLE_APPLICATION_CREDENTIALS=credentials/google-sheets-service-account.json` in `.env`, then run with the chatbot username that should own the imported rows:
+
+   ```bash
+   uv run python import_tracker.py --user-id <username>
+   ```
+
+The `Applications` tab must have these headers on row 4: `Company`, `Role`, `Status`, `Role Track`, `Source`, `Date Applied`, `Contact / Referral`, `Follow-up Date`, `Job Link`, and `Notes`.
+
+Rows are upserted on `(user_id, company, role)`, so re-running the script is safe. `pandas` and `gspread` are declared in `pyproject.toml`, so `uv sync` installs everything the script needs. The service-account JSON and `credentials/` directory are gitignored.
 
 ### 4. Start the API
 
@@ -140,17 +163,18 @@ Authenticated endpoints read the `access_token` cookie. Buried in the code is al
 
 ```
 app.py                # Hugging Face Space entrypoint (uvicorn on :7860)
+import_tracker.py     # One-off Google Sheets → Postgres job application import
 src/chatbot/
-├── api.py            # FastAPI routes, UI, auth, email OTP, file upload
+├── api.py            # FastAPI routes, UI, auth, email OTP, file upload, CORS for Live Server
 ├── config.py         # Production flag and API key normalization
 ├── database.py       # SQLAlchemy engine/session for DATABASE_URL (psycopg)
 ├── model.py          # User and ChatThread tables
 ├── llm_model.py      # LangGraph agent, Gemini → Ollama fallback, Postgres checkpointer
-├── memory.py         # Extracted user memories in Postgres
-├── index.html        # Single-page chat UI (served at /)
+├── memory.py         # Per-user long-term memories + LLM upload summaries (Postgres)
+├── index.html        # Single-page chat workspace (Markdown rendering, thread sidebar)
 └── llm/
     ├── rag.py        # Chunking, Gemini embeddings, pgvector ingest/retrieval
-    └── tools.py      # Career assistant tools + job tracker tables
+    └── tools.py      # Career, memory, and job-tracker tools (+ job_applications table)
 ```
 
 All persistent state lives in Postgres. `.env` is gitignored.
@@ -181,7 +205,7 @@ The included `Dockerfile` installs from the lockfile and honors `$PORT` as well.
 
 Notes before going public:
 
-- The UI is served from the same origin as the API, so CORS middleware is not needed and auth cookies are first-party.
+- The UI is served from the same origin as the API, so auth cookies are first-party. CORS is only opened for the VS Code Live Server origins (`127.0.0.1:5500` / `localhost:5500`) to support local static previews.
 - Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` when `ENV=production`; `Secure` requires HTTPS.
 - OTPs are 4 digits with no rate limiting — add throttling before exposing the service broadly.
 - Enable `pgvector` in the target database before the first boot; startup creates the application tables, not the extension.
@@ -212,7 +236,7 @@ For testing, open the direct subdomain `https://<username>-<space-name>.hf.space
 ## 🧭 Roadmap ideas
 
 - Token-aware document chunking instead of the current 50-word/10-word overlap window.
-- Richer tracker queries (filter by status/company, delete entries).
+- A dedicated tracker view in the UI (browse, edit, and delete individual applications).
 - Rate limiting for signup and OTP verification.
 
 ---
