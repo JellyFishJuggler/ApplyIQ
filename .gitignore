@@ -21,8 +21,11 @@ env/
 .env.*
 !.env.example
 /credentials/
+# Google OAuth and service-account keys
 tinder-clone-84ab5-d13759f9f2ea.json
 client_secret_*.json
+*service-account*.json
+*service_account*.json
 
 # Local SQLite databases
 *.db
