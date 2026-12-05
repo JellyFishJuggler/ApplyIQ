@@ -1,3 +1,13 @@
+FROM node:24-bookworm-slim AS frontend-build
+
+WORKDIR /frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend ./
+RUN npm run build
+
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim
 
 WORKDIR /app
@@ -8,6 +18,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
+COPY --from=frontend-build /frontend/dist ./frontend/dist
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev

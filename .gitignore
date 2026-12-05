@@ -22,6 +22,7 @@ env/
 !.env.example
 /credentials/
 tinder-clone-84ab5-d13759f9f2ea.json
+client_secret_*.json
 
 # Local SQLite databases
 *.db

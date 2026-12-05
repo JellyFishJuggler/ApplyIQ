@@ -1,0 +1,162 @@
+import { useState } from 'react';
+import { login, signup } from '../api.js';
+
+export default function AuthScreen({
+  notice,
+  setNotice,
+  onLoginSuccess,
+  onShowOtp,
+}) {
+  const [tab, setTab] = useState('login');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [signupUsername, setSignupUsername] = useState('');
+  const [signupMail, setSignupMail] = useState('');
+  const [signupPassword, setSignupPassword] = useState('');
+
+  const showMessage = (text, isSuccess = false) => {
+    setNotice({ text, success: isSuccess });
+  };
+
+  const switchTab = (nextTab) => {
+    showMessage('');
+    setTab(nextTab);
+  };
+
+  const handleLogin = async (event) => {
+    event.preventDefault();
+
+    try {
+      const { data } = await login(loginUsername, loginPassword);
+      if (data.login === 'success') {
+        onLoginSuccess(loginUsername);
+      } else if (data.error === 'Please verify your account first.') {
+        onShowOtp(loginUsername);
+      } else {
+        showMessage(data.error || 'Login failed.');
+      }
+    } catch {
+      showMessage('Server error or connection failed.');
+    }
+  };
+
+  const handleSignup = async (event) => {
+    event.preventDefault();
+
+    try {
+      const { data } = await signup(signupUsername, signupPassword, signupMail);
+      if (data.signin === 'success') {
+        onShowOtp(signupUsername.trim());
+      } else {
+        showMessage(data.error || data.detail || 'Signup failed.');
+      }
+    } catch {
+      showMessage('Server error or connection failed.');
+    }
+  };
+
+  const handleVerifyExisting = () => {
+    const username = signupUsername.trim();
+    if (!username) {
+      showMessage('Enter the account username before opening OTP verification.');
+      return;
+    }
+    onShowOtp(username);
+  };
+
+  return (
+    <div className="container" id="auth-container">
+      <h2>RAG Assistant</h2>
+      <p className="subtitle">Sign in to chat with your private documents</p>
+
+      <div className="tab">
+        <button
+          type="button"
+          id="login-tab"
+          className={tab === 'login' ? 'active' : ''}
+          onClick={() => switchTab('login')}
+        >
+          Login
+        </button>
+        <button
+          type="button"
+          id="signup-tab"
+          className={tab === 'signup' ? 'active' : ''}
+          onClick={() => switchTab('signup')}
+        >
+          Sign Up
+        </button>
+      </div>
+
+      <form
+        id="login-form"
+        className={tab === 'login' ? '' : 'hidden'}
+        onSubmit={handleLogin}
+        noValidate
+      >
+        <input
+          type="text"
+          id="login-username"
+          placeholder="Username"
+          autoComplete="username"
+          value={loginUsername}
+          onChange={(event) => setLoginUsername(event.target.value)}
+        />
+        <input
+          type="password"
+          id="login-password"
+          placeholder="Password"
+          autoComplete="current-password"
+          value={loginPassword}
+          onChange={(event) => setLoginPassword(event.target.value)}
+        />
+        <button className="submit-btn" type="submit">
+          Login
+        </button>
+      </form>
+
+      <form
+        id="signup-form"
+        className={tab === 'signup' ? '' : 'hidden'}
+        onSubmit={handleSignup}
+        noValidate
+      >
+        <input
+          type="text"
+          id="signup-username"
+          placeholder="Username"
+          value={signupUsername}
+          onChange={(event) => setSignupUsername(event.target.value)}
+        />
+        <input
+          type="email"
+          id="signup-mail"
+          placeholder="Email"
+          value={signupMail}
+          onChange={(event) => setSignupMail(event.target.value)}
+        />
+        <input
+          type="password"
+          id="signup-password"
+          placeholder="Password"
+          value={signupPassword}
+          onChange={(event) => setSignupPassword(event.target.value)}
+        />
+        <button className="submit-btn" type="submit">
+          Create Account
+        </button>
+        <button
+          className="submit-btn secondary-btn"
+          type="button"
+          onClick={handleVerifyExisting}
+        >
+          Verify Existing Account
+        </button>
+      </form>
+
+      <div id="message" className={notice.success ? 'success' : ''}>
+        {notice.text}
+      </div>
+    </div>
+  );
+}

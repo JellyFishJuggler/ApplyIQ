@@ -27,8 +27,8 @@
 ## 🧩 Architecture at a glance
 
 ```
-index.html (served by FastAPI at /, same origin as the API)
-        │  HTTP + auth cookie (same origin; CORS only for Live Server)
+frontend/ (React + Vite, built to frontend/dist and served by FastAPI at /)
+        │  HTTP + auth cookie (same origin; Vite proxies the API in development)
         ▼
 FastAPI (src/chatbot/api.py)
         │
@@ -126,9 +126,20 @@ Rows are upserted on `(user_id, company, role)`, so re-running the script is saf
 uv run uvicorn src.chatbot.api:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-### 5. Open the UI
+### 5. Build and open the React UI
 
-Visit <http://127.0.0.1:8000>. The UI and API share the same origin, so the `API_URL` constant resolves to `window.location.origin`. Interactive docs are at <http://127.0.0.1:8000/docs> and the health check is at <http://127.0.0.1:8000/health>.
+The browser UI lives in `frontend/` and is built with Vite. Build it once, then let FastAPI serve the output:
+
+```bash
+cd frontend
+npm install
+npm run build
+cd ..
+```
+
+Visit <http://127.0.0.1:8000>. FastAPI serves `frontend/dist/index.html` (falling back to the legacy `src/chatbot/index.html` when no build exists). The UI and API share the same origin, so auth cookies are first-party. Interactive docs are at <http://127.0.0.1:8000/docs> and the health check is at <http://127.0.0.1:8000/health>.
+
+For frontend development with hot reload, run `npm run dev` inside `frontend/` and open <http://localhost:5173>. Vite proxies `/login`, `/chat`, `/threads`, and the other API routes to `http://127.0.0.1:8000`; set `VITE_BACKEND_URL` to point at a different backend.
 
 1. **Sign up** with a username, password, and email.
 2. **Verify** the OTP sent to your inbox — verification issues the auth cookie.
@@ -141,7 +152,7 @@ Visit <http://127.0.0.1:8000>. The UI and API share the same origin, so the `API
 
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/` | — | Serves `index.html` |
+| `GET` | `/` | — | Serves the built React app (or legacy `index.html`) |
 | `GET` | `/health` | — | Health check (`{"api_status": "live"}`) |
 | `POST` | `/signup` | — | Create account, email an OTP |
 | `POST` | `/verify-otp` | — | Verify OTP, set auth cookie |
@@ -164,14 +175,23 @@ Authenticated endpoints read the `access_token` cookie. Buried in the code is al
 ```
 app.py                # Hugging Face Space entrypoint (uvicorn on :7860)
 import_tracker.py     # One-off Google Sheets → Postgres job application import
+frontend/             # React + Vite chat workspace
+├── index.html
+├── vite.config.js    # Dev server + API proxy to FastAPI
+└── src/
+    ├── App.jsx       # Session restore and auth/OTP/chat screen switching
+    ├── api.js        # Typed-free fetch wrappers for the FastAPI routes
+    ├── components/   # AuthScreen, OtpScreen, ChatScreen
+    ├── utils/        # Markdown renderer and text normalization
+    └── styles.css    # Original dark chat workspace theme
 src/chatbot/
-├── api.py            # FastAPI routes, UI, auth, email OTP, file upload, CORS for Live Server
+├── api.py            # FastAPI routes, UI, auth, email OTP, file upload, CORS for Vite
 ├── config.py         # Production flag and API key normalization
 ├── database.py       # SQLAlchemy engine/session for DATABASE_URL (psycopg)
 ├── model.py          # User and ChatThread tables
 ├── llm_model.py      # LangGraph agent, Gemini → Ollama fallback, Postgres checkpointer
 ├── memory.py         # Per-user long-term memories + LLM upload summaries (Postgres)
-├── index.html        # Single-page chat workspace (Markdown rendering, thread sidebar)
+├── index.html        # Legacy single-page UI (fallback when frontend/dist is absent)
 └── llm/
     ├── rag.py        # Chunking, Gemini embeddings, pgvector ingest/retrieval
     └── tools.py      # Career, memory, and job-tracker tools (+ job_applications table)
@@ -201,11 +221,11 @@ Start command:
 uvicorn src.chatbot.api:app --host 0.0.0.0 --port $PORT
 ```
 
-The included `Dockerfile` installs from the lockfile and honors `$PORT` as well. Build context excludes `.env` and local databases via `.dockerignore`.
+The included `Dockerfile` builds the React frontend with Node, installs Python dependencies from the lockfile, and honors `$PORT`. Build context excludes `.env`, `node_modules`, and local databases via `.dockerignore`.
 
 Notes before going public:
 
-- The UI is served from the same origin as the API, so auth cookies are first-party. CORS is only opened for the VS Code Live Server origins (`127.0.0.1:5500` / `localhost:5500`) to support local static previews.
+- The UI is served from the same origin as the API, so auth cookies are first-party. CORS additionally allows the Vite dev server (`localhost:5173` / `127.0.0.1:5173`) and the old Live Server origins (`:5500`); the Vite dev server proxies API calls, so normal development stays same-origin.
 - Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` when `ENV=production`; `Secure` requires HTTPS.
 - OTPs are 4 digits with no rate limiting — add throttling before exposing the service broadly.
 - Enable `pgvector` in the target database before the first boot; startup creates the application tables, not the extension.
@@ -215,7 +235,7 @@ Notes before going public:
 
 ### Hugging Face Space (Gradio Blank + FastAPI custom UI)
 
-Create a Space with **Gradio → Blank** on CPU basic (2 vCPU / 16 GB / free) and upload this repo's root. Root `app.py` serves the existing FastAPI app — including `index.html` — via uvicorn on port `7860`; `gradio` is in `requirements.txt` for the Space SDK.
+Create a Space with **Gradio → Blank** on CPU basic (2 vCPU / 16 GB / free) and upload this repo's root. Root `app.py` serves the FastAPI app — including the built React frontend, or the legacy `index.html` if `frontend/dist` is absent — via uvicorn on port `7860`; `gradio` is in `requirements.txt` for the Space SDK.
 
 Set these under **Settings → Variables and secrets**:
 

@@ -1,13 +1,12 @@
 import argparse
-from datetime import datetime
 import os
 
 import gspread
 import pandas as pd
 from dotenv import load_dotenv
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from src.chatbot.database import sessionMaker
-from src.chatbot.llm.tools import JobApplication
+from gspread.utils import ValueRenderOption
+from src.chatbot.date_utils import normalize_tracker_date
+from src.chatbot.llm.tools import upsert_job_application
 
 load_dotenv()
 
@@ -33,7 +32,11 @@ if not credentials_path:
 worksheet = gspread.service_account(filename=credentials_path).open_by_key(
     SPREADSHEET_ID
 ).worksheet("Applications")
-df = pd.DataFrame.from_records(worksheet.get_all_records(head=4))
+df = pd.DataFrame.from_records(
+    worksheet.get_all_records(
+        head=4, value_render_option=ValueRenderOption.unformatted
+    )
+)
 required_columns = {
     "Company",
     "Role",
@@ -54,38 +57,28 @@ if missing_columns:
 
 df = df[df["Company"].notna() & df["Role"].notna()].copy()
 
-now_time = datetime.now().strftime("%Y-%m-%d %H:%M")
 imported = 0
 
-with sessionMaker() as conn:
-    for _, row in df.iterrows():
-        company = str(row["Company"]).strip()
-        role = str(row["Role"]).strip()
-        status = str(row["Status"]).strip() if pd.notna(row["Status"]) else "Applied"
-        if not company or not role:
-            continue
+for _, row in df.iterrows():
+    company = str(row["Company"]).strip()
+    role = str(row["Role"]).strip()
+    status = str(row["Status"]).strip() if pd.notna(row["Status"]) else "Applied"
+    if not company or not role:
+        continue
 
-        vals = {
-            "user_id": USER_ID,
-            "company": company,
-            "role": role,
-            "role_track": str(row["Role Track"]).strip() if pd.notna(row["Role Track"]) else "Other",
-            "source": str(row["Source"]).strip() if pd.notna(row["Source"]) else None,
-            "date_applied": str(row["Date Applied"]).strip()[:10] if pd.notna(row["Date Applied"]) else None,
-            "status": status,
-            "contact_referral": str(row["Contact / Referral"]).strip() if pd.notna(row["Contact / Referral"]) else None,
-            "follow_up_date": str(row["Follow-up Date"]).strip()[:10] if pd.notna(row["Follow-up Date"]) else None,
-            "job_link": str(row["Job Link"]).strip() if pd.notna(row["Job Link"]) else None,
-            "notes": str(row["Notes"]).strip() if pd.notna(row["Notes"]) else None,
-            "updated_at": now_time,
-        }
-
-        stmt = pg_insert(JobApplication).values(**vals).on_conflict_do_update(
-            constraint="uq_user_company_role",
-            set_={k: v for k, v in vals.items() if k not in {"user_id", "company", "role"}},
-        )
-        conn.execute(stmt)
-        imported += 1
-    conn.commit()
+    upsert_job_application(
+        user_id=USER_ID,
+        company=company,
+        role=role,
+        status=status,
+        role_track=str(row["Role Track"]).strip() if pd.notna(row["Role Track"]) else "Other",
+        source=str(row["Source"]).strip() if pd.notna(row["Source"]) else "",
+        date_applied=normalize_tracker_date(row["Date Applied"]) if pd.notna(row["Date Applied"]) else "",
+        contact_referral=str(row["Contact / Referral"]).strip() if pd.notna(row["Contact / Referral"]) else "",
+        follow_up_date=normalize_tracker_date(row["Follow-up Date"]) if pd.notna(row["Follow-up Date"]) else "",
+        job_link=str(row["Job Link"]).strip() if pd.notna(row["Job Link"]) else "",
+        notes=str(row["Notes"]).strip() if pd.notna(row["Notes"]) else "",
+    )
+    imported += 1
 
 print(f"Imported/updated {imported} applications into Neon!")

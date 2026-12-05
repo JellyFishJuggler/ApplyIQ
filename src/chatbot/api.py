@@ -1,114 +1,203 @@
 from fastapi import FastAPI, Depends, HTTPException, Response, Request, UploadFile, File
-from fastapi.responses import FileResponse
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.security import HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
+from typing import Literal
 
 from chatbot.database import sessionMaker, engine
 import chatbot.model
 from sqlalchemy.orm import Session
-from chatbot.model import User, ChatThread  
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from chatbot.model import User, ChatThread, ProcessedEmail
 from chatbot.llm_model import _responseChatBot, getHistory, extract_text
 from src.chatbot.memory import extract_and_save_memory
 from src.chatbot.llm.rag import ingest_text
 
 from chatbot.llm_model import delete_user_checkpoints as chat_db
 from chatbot.llm.tools import delete_user_jobs as tool_db
+from chatbot.llm.tools import upsert_job_application
 from chatbot.llm.rag import delete_user_docs as rag_db
 from chatbot.memory import delete_user_memories as memory_db
 from .config import IS_PRODUCTION
 
+from psycopg_pool import ConnectionPool
+
 from pathlib import Path
+import secrets
 from uuid import uuid4
 import jwt
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 import os
-
 import random
+import logging
+import json
+import time
 
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
 from io import BytesIO
+from html.parser import HTMLParser
+from email.header import decode_header
+import base64
+import re
 from pypdf import PdfReader
 
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.auth.exceptions import RefreshError
+from google_auth_oauthlib.flow import Flow
+from langchain_google_genai import ChatGoogleGenerativeAI
+from src.chatbot.gmail_oauth import (
+    decrypt_gmail_oauth_state,
+    encrypt_gmail_oauth_state,
+)
+
 load_dotenv()
+logger = logging.getLogger(__name__)
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:5500", "http://localhost:5500"],
+    allow_origins=[
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 INDEX_HTML = Path(__file__).with_name("index.html")
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
-#python -c "import secrets; print(secrets.token_hex(32))"
-SECRET_KEY = os.getenv('JWT_SECRET_KEY') or os.getenv('SECRET_KEY')
+DB_URL = os.getenv("DATABASE_URL")
+
+connection = ConnectionPool(
+    conninfo=DB_URL,
+    max_size=10,
+    kwargs={
+        "autocommit": True,
+        "prepare_threshold": 0,
+    },
+)
+
+SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+OAUTH_ENV_ALIASES = {
+    "GOOGLE_CLIENT_ID": "GOOGLE_OAUTH_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET": "GOOGLE_OAUTH_CLIENT_SECRET",
+    "GMAIL_REDIRECT_URI": "GMAIL_REDIRECT_URL",
+}
+
+
+def get_oauth_setting(name: str) -> str | None:
+    value = os.getenv(name) or os.getenv(OAUTH_ENV_ALIASES.get(name, ""))
+    return value.strip() if value else None
+
+
+def create_google_flow(
+    state: str | None = None, code_verifier: str | None = None
+) -> Flow:
+    client_id = get_oauth_setting("GOOGLE_CLIENT_ID")
+    client_secret = get_oauth_setting("GOOGLE_CLIENT_SECRET")
+    redirect_uri = get_oauth_setting("GMAIL_REDIRECT_URI")
+    client_config = {
+        "web": {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "redirect_uris": [redirect_uri],
+        }
+    }
+    flow = Flow.from_client_config(
+        client_config,
+        scopes=SCOPES,
+        state=state,
+        code_verifier=code_verifier,
+    )
+    flow.redirect_uri = redirect_uri
+    return flow
+
+
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount(
+        "/assets",
+        StaticFiles(directory=FRONTEND_DIST / "assets"),
+        name="frontend-assets",
+    )
+
+SECRET_KEY = os.getenv("JWT_SECRET_KEY") or os.getenv("SECRET_KEY")
 if not SECRET_KEY:
     raise RuntimeError("JWT_SECRET_KEY must be set to sign access tokens")
-ALGORITHM = 'HS256'
+ALGORITHM = "HS256"
 
 security = HTTPBearer()
-
 pwd_hash = PasswordHash.recommended()
 
 chatbot.model.Base.metadata.create_all(bind=engine)
+with engine.begin() as migration_connection:
+    migration_connection.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_processed_email_user_msg "
+            "ON processed_emails (user_id, gmail_msg_id)"
+        )
+    )
 
 
 def get_current_user(request: Request):
-
-    token = request.cookies.get('access_token')
+    token = request.cookies.get("access_token")
 
     if not token:
-        raise HTTPException(status_code=401, detail='Not Authorized')
+        raise HTTPException(status_code=401, detail="Not Authorized")
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username : str = payload.get('sub')
+        username: str = payload.get("sub")
         if username is None:
-            raise HTTPException(status_code=401, detail='Invalid authentication credentials')
+            raise HTTPException(status_code=401, detail="Invalid authentication credentials")
         return username
     except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail='Could not validate crednetials')
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
 
 
 def create_access_token(data: dict):
-
     to_encode = data.copy()
-    exp_time = datetime.now(timezone.utc) + timedelta(minutes=10)
-    to_encode.update({"exp":exp_time})
-
     encode_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encode_jwt
 
 
 def get_db():
     db = sessionMaker()
-    
     try:
         yield db
     finally:
         db.close()
 
+
 def send_otp_email(receiver_email: str, otp: str):
-    sender_email = os.getenv('SMTP_EMAIL')
-    sender_password = os.getenv('SMTP_PASSWORD')
-    smtp_server = os.getenv('SMTP_SERVER', 'smtp.gmail.com')
+    sender_email = os.getenv("SMTP_EMAIL")
+    sender_password = os.getenv("SMTP_PASSWORD")
+    smtp_server = os.getenv("SMTP_SERVER", "smtp.gmail.com")
     try:
-        port = int(os.getenv('SMTP_PORT', '587'))
+        port = int(os.getenv("SMTP_PORT", "587"))
     except ValueError as exc:
         raise HTTPException(status_code=500, detail="SMTP_PORT must be a number.") from exc
 
     if not sender_email or not sender_password:
         raise HTTPException(
             status_code=500,
-            detail="SMTP_EMAIL and SMTP_PASSWORD must be configured."
+            detail="SMTP_EMAIL and SMTP_PASSWORD must be configured.",
         )
 
     message = MIMEMultipart("alternative")
@@ -128,8 +217,8 @@ def send_otp_email(receiver_email: str, otp: str):
     </div>
     """
 
-    message.attach(MIMEText(text, 'plain'))
-    message.attach(MIMEText(html, 'html'))
+    message.attach(MIMEText(text, "plain"))
+    message.attach(MIMEText(html, "html"))
 
     try:
         with smtplib.SMTP(smtp_server, port) as server:
@@ -142,79 +231,235 @@ def send_otp_email(receiver_email: str, otp: str):
         print(f"--- [EMAIL ERROR] Failed to send email: {e} ---")
         raise HTTPException(
             status_code=500,
-            detail="Failed to send OTP email. Check the SMTP host, port, TLS, and credentials."
+            detail="Failed to send OTP email. Check the SMTP host, port, TLS, and credentials.",
         ) from e
+
 
 class Signup(BaseModel):
     username: str
     password: str
     mail: str
 
+
 class Login(BaseModel):
-    username:str
-    password:str
+    username: str
+    password: str
+
 
 class Chat(BaseModel):
     message: str
     thread_id: str
 
-class VerifyOTP(BaseModel):
-    username:str
-    otp:str
 
-@app.get('/', include_in_schema=False)
+class VerifyOTP(BaseModel):
+    username: str
+    otp: str
+
+
+class EmailJobUpdate(BaseModel):
+    is_job_update: bool = Field(description="True only for an application-specific status update, not newsletters or job alerts.")
+    company: str = Field(default="", description="Employer or company name, empty when this is not a job update.")
+    role: str = Field(default="", description="Specific job title, empty when this is not a job update.")
+    status: Literal["Applied", "Assessment", "Interview", "Offer", "Rejected"] | None = Field(
+        default=None,
+        description="Application status evidenced by this email; do not guess.",
+    )
+    notes: str = Field(default="", description="Brief useful summary of the application update.")
+
+
+class _HTMLTextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.ignored_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"script", "style", "head"}:
+            self.ignored_depth += 1
+        elif not self.ignored_depth and tag in {"br", "p", "div", "li", "tr"}:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style", "head"} and self.ignored_depth:
+            self.ignored_depth -= 1
+        elif not self.ignored_depth and tag in {"p", "div", "li", "tr"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.ignored_depth:
+            self.parts.append(data)
+
+    def text(self) -> str:
+        return re.sub(r"\n{3,}", "\n\n", " ".join(self.parts)).strip()
+
+
+def _decode_email_header(value: str) -> str:
+    decoded_parts = []
+    for part, encoding in decode_header(value or ""):
+        if isinstance(part, bytes):
+            decoded_parts.append(part.decode(encoding or "utf-8", errors="replace"))
+        else:
+            decoded_parts.append(part)
+    return "".join(decoded_parts)
+
+
+def _decode_gmail_body(payload: dict) -> str:
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+
+    def visit(part: dict):
+        if part.get("filename"):
+            return
+        mime_type = part.get("mimeType", "")
+        body_data = (part.get("body") or {}).get("data")
+        if body_data:
+            padded = body_data + "=" * (-len(body_data) % 4)
+            text = base64.urlsafe_b64decode(padded).decode("utf-8", errors="replace")
+            if mime_type == "text/plain":
+                plain_parts.append(text)
+            elif mime_type == "text/html":
+                html_parts.append(text)
+        for child in part.get("parts", []) or []:
+            visit(child)
+
+    visit(payload)
+    if plain_parts:
+        return "\n".join(plain_parts).strip()
+    if html_parts:
+        extractor = _HTMLTextExtractor()
+        extractor.feed("\n".join(html_parts))
+        return extractor.text()
+    return ""
+
+
+def _classify_job_email(subject: str, sender: str, body: str) -> EmailJobUpdate:
+    classifier = ChatGoogleGenerativeAI(
+        model="gemini-2.5-flash",
+        temperature=0,
+    ).with_structured_output(EmailJobUpdate)
+    prompt = (
+        "Classify this email for a personal job application tracker. Only mark it as a job update "
+        "when it refers to a specific application by this person and provides a concrete status "
+        "(Applied, Assessment, Interview, Offer, or Rejected). Ignore newsletters, promotional "
+        "mail, general company announcements, and all LinkedIn job alerts/recommendations. "
+        "Do not infer a status or invent a company or role. Leave unknown fields blank.\n\n"
+        f"Subject: {subject}\nSender: {sender}\nEmail body:\n{body[:14000]}"
+    )
+    return classifier.invoke(prompt)
+
+
+def _google_http_error_info(error: HttpError) -> tuple[str, str]:
+    reason = ""
+    message = ""
+    try:
+        payload = json.loads(error.content.decode("utf-8", errors="replace"))
+        details = payload.get("error", {})
+        message = details.get("message", "") if isinstance(details, dict) else ""
+        if isinstance(details, dict):
+            reasons = [
+                item.get("reason", "")
+                for item in details.get("errors", [])
+                if isinstance(item, dict) and item.get("reason")
+            ]
+            reason = ", ".join(reasons)
+    except (AttributeError, TypeError, ValueError):
+        pass
+    return reason or str(error.reason or "unknown"), message[:240]
+
+
+def _execute_gmail_request(request, retries: int = 3):
+    for attempt in range(retries + 1):
+        try:
+            return request.execute()
+        except HttpError as exc:
+            reason, _ = _google_http_error_info(exc)
+            rate_limited = exc.status_code in {403, 429} and any(
+                value in reason
+                for value in ("rateLimitExceeded", "userRateLimitExceeded", "tooManyRequests")
+            )
+            if not rate_limited or attempt == retries:
+                raise
+            time.sleep((2**attempt) + random.random())
+
+
+def _gmail_403_detail(reason: str, message: str) -> str:
+    if "insufficientPermissions" in reason:
+        return "Google says this Gmail token lacks read permission. Revoke this app's access in your Google Account, reconnect Gmail, and approve Gmail read access."
+    if "accessNotConfigured" in reason or "SERVICE_DISABLED" in reason:
+        return "The Gmail API is not enabled for this Google Cloud project. Enable Gmail API in Google Cloud Console, then retry."
+    if "dailyLimitExceeded" in reason or "quotaExceeded" in reason:
+        return "The Google Cloud project has reached its configured daily Gmail API quota. Check Gmail API quotas in Google Cloud Console."
+    if "rateLimitExceeded" in reason or "userRateLimitExceeded" in reason or "tooManyRequests" in reason:
+        return "Gmail is throttling requests for this account. The sync will save progress in small batches; wait briefly and retry."
+    return f"Google denied the Gmail request ({reason}). {message}".strip()
+
+
+@app.get("/", include_in_schema=False)
 def serve_ui():
+    built_index = FRONTEND_DIST / "index.html"
+    if built_index.is_file():
+        return FileResponse(built_index)
     return FileResponse(INDEX_HTML)
 
 
-@app.get('/health', include_in_schema=False)
+@app.get("/health", include_in_schema=False)
 def health():
-    return {"api_status" : "live"}
+    return {"api_status": "live"}
 
-@app.get('/me')
-def current_session(currentUser: str = Depends(get_current_user)):
-    return {"username": currentUser}
 
-@app.post('/login') 
+@app.get("/me")
+def current_session(currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
+    user = database.query(User).filter(User.username == currentUser).first()
+    return {
+        "username": currentUser,
+        "gmail_email": user.gmail_email if user else None,
+        "last_gmail_sync": user.last_gmail_sync if user else None,
+    }
+
+
+@app.post("/login")
 def login(credentials: Login, response: Response, database: Session = Depends(get_db)):
-
     user = database.query(User).filter(credentials.username == User.username).first()
     if not user:
-        return {"error" : "No such user exists.", "login" : "failed"}
+        return {"error": "No such user exists.", "login": "failed"}
 
     if not user.is_verified:
-        return {"error" : "Please verify your account first."}
+        return {"error": "Please verify your account first."}
 
     if not pwd_hash.verify(credentials.password, user.password):
-        return {"error" : "Wrong password. Login Failed. Try again."}
-    
-    encoded_token = create_access_token(data={'sub':user.username})
+        return {"error": "Wrong password. Login Failed. Try again."}
+
+    encoded_token = create_access_token(data={"sub": user.username})
 
     response.set_cookie(
-        key='access_token',
+        key="access_token",
         value=encoded_token,
         httponly=True,
         secure=IS_PRODUCTION,
-        samesite='lax',
-        max_age=600
+        samesite="lax",
     )
-    
-    return {"login" : "success", "username" : user.username, "access_token" : encoded_token, "token_type" : "bearer"}
+
+    return {
+        "login": "success",
+        "username": user.username,
+        "access_token": encoded_token,
+        "token_type": "bearer",
+    }
 
 
-@app.post('/logout')
+@app.post("/logout")
 def logout(response: Response):
     response.delete_cookie(
-        key='access_token',
+        key="access_token",
         httponly=True,
         secure=IS_PRODUCTION,
-        samesite='lax'
+        samesite="lax",
     )
     return {"logout": "success"}
 
-@app.post('/signup')
-def signup(credentials: Signup, database: Session = Depends(get_db)):
 
+@app.post("/signup")
+def signup(credentials: Signup, database: Session = Depends(get_db)):
     existing_user = database.query(User).filter(credentials.username == User.username).first()
     if existing_user:
         if (
@@ -223,7 +468,7 @@ def signup(credentials: Signup, database: Session = Depends(get_db)):
             and pwd_hash.verify(credentials.password, existing_user.password)
         ):
             previousOTP = existing_user.otp
-            generatedOTP = str(random.randint(1000,9999))
+            generatedOTP = str(random.randint(1000, 9999))
             existing_user.otp = generatedOTP
             database.commit()
             try:
@@ -233,20 +478,20 @@ def signup(credentials: Signup, database: Session = Depends(get_db)):
                 database.commit()
                 raise
             return {"signin": "success"}
-        return {"error" : "Username taken"}
+        return {"error": "Username taken"}
 
     existing_mail = database.query(User).filter(credentials.mail == User.mail).first()
     if existing_mail:
-        return {"error" : "Account exists with this mail."}
+        return {"error": "Account exists with this mail."}
 
-    generatedOTP = str(random.randint(1000,9999))
+    generatedOTP = str(random.randint(1000, 9999))
 
     newUser = User(
-        username = credentials.username,
-        password = pwd_hash.hash(credentials.password),
-        mail = credentials.mail,
+        username=credentials.username,
+        password=pwd_hash.hash(credentials.password),
+        mail=credentials.mail,
         otp=generatedOTP,
-        is_verified=False
+        is_verified=False,
     )
 
     database.add(newUser)
@@ -258,103 +503,112 @@ def signup(credentials: Signup, database: Session = Depends(get_db)):
         database.commit()
         raise
 
-    return {"signin" : "success"}
+    return {"signin": "success"}
 
 
-@app.post('/verify-otp')
+@app.post("/verify-otp")
 def verify_otp(credentials: VerifyOTP, response: Response, database: Session = Depends(get_db)):
-
     user = database.query(User).filter(credentials.username == User.username).first()
     if not user:
-        return {"error"  : "User not found."}
+        return {"error": "User not found."}
 
     if user.otp != credentials.otp:
-        return {"otp_status" : "Invalid OTP"}
-
+        return {"otp_status": "Invalid OTP"}
 
     user.is_verified = True
     user.otp = ""
     database.commit()
 
-    encoded_token = create_access_token(data={'sub': user.username})
+    encoded_token = create_access_token(data={"sub": user.username})
     response.set_cookie(
-        key='access_token',
+        key="access_token",
         value=encoded_token,
         httponly=True,
         secure=IS_PRODUCTION,
-        samesite='lax',
-        max_age=600
+        samesite="lax",
     )
 
     return {
         "verification": "success",
         "message": "Account verified successfully.",
-        "username": user.username
+        "username": user.username,
     }
 
-@app.post('/chat')
-def chat(credentials: Chat, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
 
+@app.post("/chat")
+def chat(credentials: Chat, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
     userInput = credentials.message
-    response = _responseChatBot(_humanMessage=userInput, user_id=currentUser, thread_id=credentials.thread_id)    
-    thread = database.query(ChatThread).filter(ChatThread.thread_id == credentials.thread_id, ChatThread.user_id == currentUser).first()
+    response = _responseChatBot(_humanMessage=userInput, user_id=currentUser, thread_id=credentials.thread_id)
+    thread = (
+        database.query(ChatThread)
+        .filter(ChatThread.thread_id == credentials.thread_id, ChatThread.user_id == currentUser)
+        .first()
+    )
 
     if thread:
-        if thread.title == 'New Chat':
+        if thread.title == "New Chat":
             thread.title = userInput[:40]
         thread.updated_at = datetime.now(timezone.utc)
     database.commit()
 
     return {
-        "username" : currentUser,
+        "username": currentUser,
         "thread_id": credentials.thread_id,
-        "HumanMessage" : userInput,
-        "AIMessage" : response
+        "HumanMessage": userInput,
+        "AIMessage": response,
     }
 
 
-@app.post('/upload')
-async def upload(file:UploadFile = File(...), currentUser: str = Depends(get_current_user)):
-
+@app.post("/upload")
+async def upload(file: UploadFile = File(...), currentUser: str = Depends(get_current_user)):
     raw_bytes = await file.read()
-    if file.filename.lower().endswith('.txt'):
-        text = raw_bytes.decode('utf-8')
-    elif file.filename.lower().endswith('.pdf'):
+    if file.filename.lower().endswith(".txt"):
+        text = raw_bytes.decode("utf-8")
+    elif file.filename.lower().endswith(".pdf"):
         reader = PdfReader(BytesIO(raw_bytes))
         text = "\n".join(page.extract_text() or "" for page in reader.pages)
     else:
         raise HTTPException(status_code=404, detail="This file format is not supported.")
 
-    ingest_text(text,currentUser,file.filename)
+    ingest_text(text, currentUser, file.filename)
     extract_and_save_memory(currentUser, file.filename, text)
     return {
-        "message" : f"{file.filename} uploaded successfully."
+        "message": f"{file.filename} uploaded successfully."
     }
 
 
-@app.get('/history/{thread_id}')
-def _getHistory(thread_id:str, currentuser:str = Depends(get_current_user)) -> dict:
-    return {"history":getHistory(thread_id=thread_id)}
+@app.get("/history/{thread_id}")
+def _getHistory(thread_id: str, currentuser: str = Depends(get_current_user)) -> dict:
+    return {"history": getHistory(thread_id=thread_id)}
 
-@app.post('/threads')
-def _newChat(database: Session = Depends(get_db), currentUser : str = Depends(get_current_user)):
 
-    new_thread = ChatThread(thread_id = str(uuid4()), user_id = currentUser, title='New Chat', updated_at = datetime.now(timezone.utc))
+@app.post("/threads")
+def _newChat(database: Session = Depends(get_db), currentUser: str = Depends(get_current_user)):
+    new_thread = ChatThread(
+        thread_id=str(uuid4()),
+        user_id=currentUser,
+        title="New Chat",
+        updated_at=datetime.now(timezone.utc),
+    )
     database.add(new_thread)
     database.commit()
     database.refresh(new_thread)
     return new_thread
 
-@app.get('/threads')
+
+@app.get("/threads")
 def _chatThread(database: Session = Depends(get_db), currentUser: str = Depends(get_current_user)):
+    thread = (
+        database.query(ChatThread)
+        .filter(ChatThread.user_id == currentUser)
+        .order_by(ChatThread.updated_at.desc())
+        .all()
+    )
+    return {"thread": thread}
 
-    thread = database.query(ChatThread).filter(ChatThread.user_id == currentUser).order_by(ChatThread.updated_at.desc()).all()
-
-    return {'thread':thread}
 
 @app.delete("/user/{user_id}")
-def _deleteUser(user_id:str, currentUser:str = Depends(get_current_user), database: Session = Depends(get_db)):
-
+def _deleteUser(user_id: str, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
     if currentUser != user_id:
         raise HTTPException(status_code=403, detail="Not authorized to delete this account")
 
@@ -366,6 +620,7 @@ def _deleteUser(user_id:str, currentUser:str = Depends(get_current_user), databa
     rag_db(user_id)
     tool_db(user_id)
 
+    database.query(ProcessedEmail).filter(ProcessedEmail.user_id == user_id).delete()
     database.query(ChatThread).filter(ChatThread.user_id == user_id).delete()
     user = database.query(User).filter(User.username == user_id).first()
     if user:
@@ -373,3 +628,261 @@ def _deleteUser(user_id:str, currentUser:str = Depends(get_current_user), databa
     database.commit()
 
     return {"message": f"User '{user_id}' and all associated data deleted."}
+
+
+@app.get("/auth/gmail/connect")
+def connect_gmail(currentUser: str = Depends(get_current_user)):
+    missing_config = [
+        key
+        for key in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GMAIL_REDIRECT_URI")
+        if not get_oauth_setting(key)
+    ]
+    if missing_config:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Gmail connection is not configured. Set "
+                + ", ".join(missing_config)
+                + " in the backend environment, then restart the server."
+            ),
+        )
+
+    code_verifier = secrets.token_urlsafe(64)
+    state = encrypt_gmail_oauth_state(currentUser, code_verifier, SECRET_KEY)
+    flow = create_google_flow(state=state, code_verifier=code_verifier)
+    auth_url, _ = flow.authorization_url(
+        access_type="offline",
+        include_granted_scopes="true",
+        prompt="consent",
+    )
+    return {
+        "message": f"Gmail connection initiated for user '{currentUser}'.",
+        "auth_url": auth_url,
+    }
+
+
+@app.get("/auth/gmail/callback")
+def gmail_callback(request: Request, code: str, state: str, database: Session = Depends(get_db)):
+    if not IS_PRODUCTION:
+        os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+
+    try:
+        oauth_state = decrypt_gmail_oauth_state(state, SECRET_KEY)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    flow = create_google_flow(
+        state=state, code_verifier=oauth_state["code_verifier"]
+    )
+    flow.fetch_token(authorization_response=str(request.url))
+    credentials = flow.credentials
+
+    gmail_service = build("gmail", "v1", credentials=credentials)
+    profile = gmail_service.users().getProfile(userId="me").execute()
+    connected_email = profile.get("emailAddress")
+
+    user = database.query(User).filter(User.username == oauth_state["username"]).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if credentials.refresh_token:
+        user.gmail_refresh_token = credentials.refresh_token
+    user.gmail_email = connected_email
+    database.commit()
+
+    redirect_target = "/" if IS_PRODUCTION else "http://localhost:5173/?gmail=connected"
+    return RedirectResponse(url=redirect_target)
+
+
+@app.post("/gmail/sync")
+def sync_gmail(currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
+    user = database.query(User).filter(User.username == currentUser).first()
+    if not user or not user.gmail_refresh_token:
+        raise HTTPException(status_code=409, detail="Connect Gmail before syncing.")
+
+    client_id = get_oauth_setting("GOOGLE_CLIENT_ID")
+    client_secret = get_oauth_setting("GOOGLE_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="Gmail OAuth client credentials are not configured on the server.")
+
+    credentials = Credentials(
+        token=None,
+        refresh_token=user.gmail_refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=SCOPES,
+    )
+    try:
+        credentials.refresh(GoogleAuthRequest())
+    except RefreshError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="Gmail authorization expired. Reconnect Gmail and try again.",
+        ) from exc
+
+    try:
+        gmail = build("gmail", "v1", credentials=credentials, cache_discovery=False)
+        query = "newer_than:14d (application OR applied OR assessment OR interview OR offer OR unfortunately)"
+        candidate_ids: list[str] = []
+        page_token = None
+        while True:
+            result = _execute_gmail_request(gmail.users().messages().list(
+                userId="me",
+                q=query,
+                maxResults=100,
+                pageToken=page_token,
+            ))
+            candidate_ids.extend(
+                item["id"] for item in result.get("messages", []) if item.get("id")
+            )
+            page_token = result.get("nextPageToken")
+            if not page_token:
+                break
+    except HttpError as exc:
+        raise HTTPException(status_code=502, detail="Could not search Gmail messages.") from exc
+
+    processed_ids: set[str] = set()
+    for start in range(0, len(candidate_ids), 500):
+        chunk = candidate_ids[start : start + 500]
+        processed_ids.update(
+            row[0]
+            for row in database.query(ProcessedEmail.gmail_msg_id)
+            .filter(
+                ProcessedEmail.user_id == currentUser,
+                ProcessedEmail.gmail_msg_id.in_(chunk),
+            )
+            .all()
+        )
+    database.commit()
+
+    pending_ids = [message_id for message_id in candidate_ids if message_id not in processed_ids]
+    # Gmail lists newest first. Process the oldest unprocessed messages first,
+    # and cap full-body fetches so one click stays comfortably within user quota.
+    max_emails_per_sync = 20
+    remaining_count = max(0, len(pending_ids) - max_emails_per_sync)
+    selected_ids = list(reversed(pending_ids))[:max_emails_per_sync]
+    unavailable_count = 0
+    updates = []
+    now = datetime.now(timezone.utc)
+    scanned = 0
+
+    for message_id in selected_ids:
+        try:
+            message = _execute_gmail_request(
+                gmail.users().messages().get(
+                    userId="me", id=message_id, format="full"
+                )
+            )
+        except HttpError as exc:
+            if exc.status_code == 404:
+                # The user may delete a message after Gmail search returns its ID.
+                database.execute(
+                    pg_insert(ProcessedEmail)
+                    .values(user_id=currentUser, gmail_msg_id=message_id, processed_at=now)
+                    .on_conflict_do_nothing(
+                        index_elements=[ProcessedEmail.user_id, ProcessedEmail.gmail_msg_id]
+                    )
+                )
+                database.commit()
+                unavailable_count += 1
+                continue
+            if exc.status_code == 403:
+                reason, google_message = _google_http_error_info(exc)
+                logger.warning("Gmail sync received HTTP 403 (%s): %s", reason, google_message)
+                raise HTTPException(
+                    status_code=403,
+                    detail=_gmail_403_detail(reason, google_message),
+                ) from exc
+            logger.error("Gmail sync message fetch failed with HTTP %s (%s).", exc.status_code, exc.reason)
+            raise HTTPException(
+                status_code=502,
+                detail=f"Google Gmail API could not read a message (HTTP {exc.status_code}: {exc.reason or 'unknown error'}). Try syncing again.",
+            ) from exc
+
+        headers = {
+            header.get("name", "").lower(): _decode_email_header(header.get("value", ""))
+            for header in (message.get("payload", {}).get("headers") or [])
+        }
+        subject = headers.get("subject", "")
+        sender = headers.get("from", "")
+        body = _decode_gmail_body(message.get("payload", {}))
+        try:
+            classification = _classify_job_email(subject, sender, body)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini could not classify a Gmail message. Earlier scanned emails are saved; try again to continue.",
+            ) from exc
+
+        if (
+            classification.is_job_update
+            and classification.company.strip()
+            and classification.role.strip()
+            and classification.status
+        ):
+            sent_date = None
+            if classification.status == "Applied":
+                try:
+                    sent_at = datetime.fromtimestamp(
+                        int(message.get("internalDate", "0")) / 1000,
+                        tz=timezone.utc,
+                    )
+                    sent_date = sent_at.date().isoformat()
+                except (TypeError, ValueError, OSError):
+                    sent_date = None
+
+            update = upsert_job_application(
+                user_id=currentUser,
+                company=classification.company,
+                role=classification.role,
+                status=classification.status,
+                source="Gmail",
+                date_applied=sent_date or "",
+                notes="\n".join(
+                    note
+                    for note in (
+                        f"Subject: {subject}" if subject else "",
+                        classification.notes.strip(),
+                    )
+                    if note
+                ),
+            )
+            update["subject"] = subject
+            updates.append(update)
+
+        database.execute(
+            pg_insert(ProcessedEmail)
+            .values(
+                user_id=currentUser,
+                gmail_msg_id=message_id,
+                processed_at=now,
+            )
+            .on_conflict_do_nothing(
+                index_elements=[ProcessedEmail.user_id, ProcessedEmail.gmail_msg_id]
+            )
+        )
+        database.commit()
+        scanned += 1
+
+    if credentials.refresh_token and credentials.refresh_token != user.gmail_refresh_token:
+        user.gmail_refresh_token = credentials.refresh_token
+    user.last_gmail_sync = now.isoformat()
+    database.commit()
+
+    return {
+        "scanned": scanned + unavailable_count,
+        "updated_count": len(updates),
+        "updates": updates,
+        "last_gmail_sync": user.last_gmail_sync,
+        "remaining": remaining_count,
+    }
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    return Response(
+        content=f"Error: {exc.detail}",
+        status_code=exc.status_code,
+        media_type="text/plain",
+    )
