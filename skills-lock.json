@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "langchain-agent-tracing": {
+      "commit": "6c72e573fe8b45edf8f14141811cea6b23a331d2",
+      "computedHash": "e42fc8881d73c1384d9b44264e367dbd1a3f63faa60ded268998372d78293573",
+      "skillPath": "skills/langchain-agent-tracing/SKILL.md",
+      "source": "langchain-ai/langchain-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -97,6 +97,13 @@ SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
 ENV=production              # only on HTTPS hosts; omit locally
 
+# LangSmith tracing (local agent environment)
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=your-langsmith-api-key
+LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+LANGSMITH_AGENT_ID=career-chatbot
+LANGSMITH_AGENT_ENVIRONMENT=local
+
 # Optional: Gmail inbox sync
 GOOGLE_CLIENT_ID=your-google-oauth-client-id
 GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret

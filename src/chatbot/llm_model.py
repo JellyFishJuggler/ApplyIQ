@@ -114,7 +114,10 @@ def extract_text(content) -> str:
 
 def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', file_byte: Optional[bytes] = None, mime_byte: Optional[str] = None, filename: Optional[str] = None, chatGraph: StateGraph = graph):
 
-    config = {"configurable":{"thread_id":thread_id, "user_id":user_id}}
+    config = {
+        "configurable": {"thread_id": thread_id, "user_id": user_id},
+        "metadata": {"thread_id": thread_id},
+    }
 
     mime = (mime_byte or "").lower()
     
