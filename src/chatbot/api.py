@@ -20,6 +20,8 @@ from src.chatbot.llm.rag import ingest_text
 from chatbot.llm_model import delete_user_checkpoints as chat_db
 from chatbot.llm.tools import delete_user_jobs as tool_db
 from chatbot.llm.tools import upsert_job_application
+from chatbot.llm.tools import JobApplication
+from chatbot.job_application_merge import companies_match, normalize_company_name
 from chatbot.llm.rag import delete_user_docs as rag_db
 from chatbot.memory import delete_user_memories as memory_db
 from .config import IS_PRODUCTION
@@ -46,8 +48,11 @@ from email.mime.multipart import MIMEMultipart
 from io import BytesIO
 from html.parser import HTMLParser
 from email.header import decode_header
+from email.utils import getaddresses
+from urllib.parse import urlparse
 import base64
 import re
+from bisect import bisect_left
 from pypdf import PdfReader
 
 from googleapiclient.discovery import build
@@ -340,12 +345,93 @@ def _classify_job_email(subject: str, sender: str, body: str) -> EmailJobUpdate:
     prompt = (
         "Classify this email for a personal job application tracker. Only mark it as a job update "
         "when it refers to a specific application by this person and provides a concrete status "
-        "(Applied, Assessment, Interview, Offer, or Rejected). Ignore newsletters, promotional "
+        "(Applied, Assessment, Interview, Offer, or Rejected). Treat rejection wording such as "
+        "'decided not to proceed', 'not moving forward', 'identified other candidates', "
+        "'other candidates', 'Application Feedback', and 'Update on your application' as a "
+        "Rejected update when it refers to this person's application. Ignore newsletters, promotional "
         "mail, general company announcements, and all LinkedIn job alerts/recommendations. "
         "Do not infer a status or invent a company or role. Leave unknown fields blank.\n\n"
         f"Subject: {subject}\nSender: {sender}\nEmail body:\n{body[:14000]}"
     )
     return classifier.invoke(prompt)
+
+
+def _gmail_email_addresses(value: str) -> set[str]:
+    return {address.casefold() for _, address in getaddresses([value or ""]) if "@" in address}
+
+
+def _binary_search(values: list[str], target: str) -> bool:
+    """Exact membership check over a pre-sorted Gmail target list."""
+    index = bisect_left(values, target)
+    return index < len(values) and values[index] == target
+
+
+def _binary_search_application_by_company(
+    applications: list[JobApplication], company: str
+) -> JobApplication | None:
+    sorted_rows = sorted(
+        ((normalize_company_name(application.company), application) for application in applications),
+        key=lambda item: item[0],
+    )
+    keys = [key for key, _ in sorted_rows]
+    target = normalize_company_name(company)
+    index = bisect_left(keys, target)
+    return sorted_rows[index][1] if index < len(keys) and keys[index] == target else None
+
+
+def _gmail_target_terms(applications: list[JobApplication]) -> tuple[list[str], list[str]]:
+    companies = sorted({application.company.strip() for application in applications if application.company.strip()}, key=str.casefold)
+    contacts = sorted({
+        address
+        for application in applications
+        for address in _gmail_email_addresses(application.contact_referral or "")
+    })
+    return companies, contacts
+
+
+def _gmail_target_query(company: str, contacts: list[str]) -> str:
+    escaped_company = company.replace("\\", "\\\\").replace('"', '\\"')
+    terms = [f'"{escaped_company}"']
+    for address in contacts:
+        terms.extend((f"from:{address}", f"to:{address}"))
+    return " ".join(terms)
+
+
+def _matching_gmail_application(
+    sender: str, applications: list[JobApplication], subject: str = "", body: str = ""
+) -> JobApplication | None:
+    sender_addresses = _gmail_email_addresses(sender)
+    sender_domains = {address.rsplit("@", 1)[1] for address in sender_addresses}
+    sender_text = " ".join(f"{sender or ''} {subject or ''} {body or ''}".casefold().split())
+    for application in applications:
+        known_contacts = sorted(_gmail_email_addresses(application.contact_referral or ""))
+        if any(_binary_search(known_contacts, address) for address in sender_addresses):
+            return application
+        if companies_match(sender_text, application.company):
+            return application
+        company_words = normalize_company_name(application.company).split()
+        known_domains = {
+            address.rsplit("@", 1)[1]
+            for address in _gmail_email_addresses(application.contact_referral or "")
+        }
+        if application.job_link:
+            link_host = urlparse(application.job_link).hostname
+            if link_host:
+                known_domains.add(link_host.casefold().removeprefix("www."))
+        if any(
+            sender_domain == known_domain or sender_domain.endswith("." + known_domain)
+            for sender_domain in sender_domains
+            for known_domain in known_domains
+        ):
+            return application
+        if any(
+            word in domain.split(".")[0]
+            for word in company_words
+            if len(word) >= 4
+            for domain in sender_domains
+        ):
+            return application
+    return None
 
 
 def _google_http_error_info(error: HttpError) -> tuple[str, str]:
@@ -700,6 +786,15 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
     if not user or not user.gmail_refresh_token:
         raise HTTPException(status_code=409, detail="Connect Gmail before syncing.")
 
+    known_applications = (
+        database.query(JobApplication)
+        .filter(JobApplication.user_id == currentUser)
+        .all()
+    )
+    company_targets, contact_targets = _gmail_target_terms(known_applications)
+    if not company_targets:
+        return {"scanned": 0, "updated_count": 0, "updates": [], "last_gmail_sync": user.last_gmail_sync, "remaining": 0}
+
     client_id = get_oauth_setting("GOOGLE_CLIENT_ID")
     client_secret = get_oauth_setting("GOOGLE_CLIENT_SECRET")
     if not client_id or not client_secret:
@@ -723,22 +818,30 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
 
     try:
         gmail = build("gmail", "v1", credentials=credentials, cache_discovery=False)
-        query = "newer_than:14d (application OR applied OR assessment OR interview OR offer OR unfortunately)"
+        update_terms = '"application" applied assessment interview offer unfortunately "Application Feedback" "Update on your application"'
         candidate_ids: list[str] = []
-        page_token = None
-        while True:
-            result = _execute_gmail_request(gmail.users().messages().list(
-                userId="me",
-                q=query,
-                maxResults=100,
-                pageToken=page_token,
-            ))
-            candidate_ids.extend(
-                item["id"] for item in result.get("messages", []) if item.get("id")
-            )
-            page_token = result.get("nextPageToken")
-            if not page_token:
-                break
+        target_terms = (
+            [_gmail_target_query(company, []) for company in company_targets]
+            + [f"from:{address}" for address in contact_targets]
+            + [f"to:{address}" for address in contact_targets]
+        )
+        seen_ids: set[str] = set()
+        for start in range(0, len(target_terms), 20):
+            target_group = " ".join(target_terms[start : start + 20])
+            query = f"newer_than:14d -in:sent {{{update_terms}}} {{{target_group}}}"
+            page_token = None
+            while True:
+                result = _execute_gmail_request(gmail.users().messages().list(
+                    userId="me", q=query, maxResults=100, pageToken=page_token,
+                ))
+                for item in result.get("messages", []):
+                    message_id = item.get("id")
+                    if message_id and message_id not in seen_ids:
+                        seen_ids.add(message_id)
+                        candidate_ids.append(message_id)
+                page_token = result.get("nextPageToken")
+                if not page_token:
+                    break
     except HttpError as exc:
         raise HTTPException(status_code=502, detail="Could not search Gmail messages.") from exc
 
@@ -807,6 +910,18 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
         subject = headers.get("subject", "")
         sender = headers.get("from", "")
         body = _decode_gmail_body(message.get("payload", {}))
+        target_application = _matching_gmail_application(sender, known_applications, subject, body)
+        if target_application is None:
+            database.execute(
+                pg_insert(ProcessedEmail)
+                .values(user_id=currentUser, gmail_msg_id=message_id, processed_at=now)
+                .on_conflict_do_nothing(
+                    index_elements=[ProcessedEmail.user_id, ProcessedEmail.gmail_msg_id]
+                )
+            )
+            database.commit()
+            scanned += 1
+            continue
         try:
             classification = _classify_job_email(subject, sender, body)
         except Exception as exc:
@@ -821,6 +936,18 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
             and classification.role.strip()
             and classification.status
         ):
+            company_row = _binary_search_application_by_company(
+                known_applications, classification.company
+            )
+            matching_rows = [
+                application for application in known_applications
+                if companies_match(application.company, (company_row or target_application).company)
+            ]
+            matched_row = next(
+                (application for application in matching_rows
+                 if application.role.casefold().strip() == classification.role.casefold().strip()),
+                company_row or target_application,
+            )
             sent_date = None
             if classification.status == "Applied":
                 try:
@@ -834,8 +961,8 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
 
             update = upsert_job_application(
                 user_id=currentUser,
-                company=classification.company,
-                role=classification.role,
+                company=matched_row.company,
+                role=matched_row.role,
                 status=classification.status,
                 source="Gmail",
                 date_applied=sent_date or "",

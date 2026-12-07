@@ -4,6 +4,7 @@ from typing import Annotated, Literal, Optional
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from sqlalchemy import Column, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from chatbot.database import Base, engine, sessionMaker
 from src.chatbot.date_utils import normalize_tracker_date
@@ -145,7 +146,25 @@ def upsert_job_application(
             "date_applied": application.date_applied,
             "notes": application.notes,
         }
-        conn.commit()
+        try:
+            conn.flush()
+            application_id = application.id
+            conn.commit()
+            persisted = conn.get(JobApplication, application_id)
+            if persisted is None:
+                raise RuntimeError("The database did not retain the job application.")
+            result = {
+                "company": persisted.company,
+                "role": persisted.role,
+                "status": persisted.status,
+                "role_track": persisted.role_track,
+                "source": persisted.source,
+                "date_applied": persisted.date_applied,
+                "notes": persisted.notes,
+            }
+        except SQLAlchemyError as exc:
+            conn.rollback()
+            raise RuntimeError(f"Could not save the job application: {exc}") from exc
 
     return result
 
@@ -321,8 +340,15 @@ def get_job_application(
     config: RunnableConfig,
     status_filter: Annotated[str, "Optional status filter (e.g. 'Applied', 'Replied', 'Assessment') or 'active' to hide Rejected/Ghosted/Withdrawn. Empty returns recent applications."] = "",
     role_track: Annotated[str, "Optional track filter: 'AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', 'Other'."] = "",
+    company: Annotated[str, "Optional case-insensitive company name search."] = "",
+    source: Annotated[str, "Optional application source filter, such as Gmail, LinkedIn, or Referral."] = "",
+    applied_date_from: Annotated[str, "Optional inclusive start date for date_applied (YYYY-MM-DD)."] = "",
+    applied_date_to: Annotated[str, "Optional inclusive end date for date_applied (YYYY-MM-DD)."] = "",
+    updated_date_from: Annotated[str, "Optional inclusive start date for updated_at (YYYY-MM-DD)."] = "",
+    updated_date_to: Annotated[str, "Optional inclusive end date for updated_at (YYYY-MM-DD)."] = "",
+    limit: Annotated[int, "Maximum number of rows to return (default 200, maximum 500)."] = 200,
 ) -> str:
-    """List tracked job applications with company, role, track, source, date applied, days elapsed, status, next action, and notes."""
+    """List tracked job applications with company, role, track, source, date applied, updated date, days elapsed, status, next action, and notes. Use applied date filters for applications submitted in a period and updated date filters for status changes or recently changed rows. Submission counts must use date_applied only; status update queries must use updated_at only."""
     userid = str(config["configurable"]["user_id"]).strip()
 
     with sessionMaker() as conn:
@@ -333,22 +359,28 @@ def get_job_application(
             q = q.filter(JobApplication.status.ilike(status_filter.strip()))
         if role_track.strip():
             q = q.filter(JobApplication.role_track.ilike(role_track.strip()))
+        if company.strip():
+            q = q.filter(JobApplication.company.ilike(f"%{company.strip()}%"))
+        if source.strip():
+            q = q.filter(JobApplication.source.ilike(source.strip()))
+        for field, start_value, end_value in (
+            (JobApplication.date_applied, applied_date_from, applied_date_to),
+            (JobApplication.updated_at, updated_date_from, updated_date_to),
+        ):
+            if start_value.strip():
+                start_date = normalize_tracker_date(start_value)
+                q = q.filter(field >= start_date)
+            if end_value.strip():
+                end_date = normalize_tracker_date(end_value)
+                q = q.filter(field <= (end_date + " 23:59" if field is JobApplication.updated_at else end_date))
 
-        rows = q.all()
+        rows = q.order_by(JobApplication.updated_at.desc()).limit(max(1, min(limit, 500))).all()
 
     if not rows:
         return "No matching job applications found in the tracker."
 
-    def normalized_sort_date(application: JobApplication) -> str:
-        try:
-            return normalize_tracker_date(application.date_applied) or ""
-        except ValueError:
-            return ""
-
-    rows.sort(key=normalized_sort_date, reverse=True)
-
     lines = []
-    for r in rows[:50]:
+    for r in rows:
         days_str = ""
         date_display = r.date_applied or "-"
         if r.date_applied:
@@ -365,7 +397,7 @@ def get_job_application(
         lines.append(
             f"- **{r.company}** | {r.role} [{r.role_track or 'Other'}] | "
             f"Status: {r.status} | Source: {r.source or '-'} | "
-            f"Applied: {date_display}{days_str} | Next: {next_act}"
+            f"Applied: {date_display}{days_str} | Updated: {r.updated_at or '-'} | Next: {next_act}"
             + (f" | Contact: {r.contact_referral}" if r.contact_referral else "")
             + (f" | Notes: {r.notes}" if r.notes else "")
         )
