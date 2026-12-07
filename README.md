@@ -164,8 +164,10 @@ For frontend development with hot reload, run `npm run dev` inside `frontend/` a
 | `POST` | `/login` | — | Log in, set auth cookie |
 | `POST` | `/logout` | — | Clear auth cookie |
 | `GET` | `/me` | cookie | Current username |
-| `POST` | `/chat` | cookie | Send a message, get an agent reply |
-| `POST` | `/upload` | cookie | Upload `.txt` / `.pdf` for RAG |
+| `POST` | `/chat` | cookie | Send a message with an optional image, PDF, or text file; get an agent reply |
+| `POST` | `/library/upload` | cookie | Upload a `.txt` / `.pdf` into the RAG library |
+| `GET` | `/library` | cookie | List the user's indexed library files |
+| `DELETE` | `/library/{filename}` | cookie | Delete an indexed library file |
 | `GET` | `/history/{thread_id}` | cookie | Full conversation history for a thread |
 | `POST` | `/threads` | cookie | Start a new chat thread |
 | `GET` | `/threads` | cookie | List the user's threads |

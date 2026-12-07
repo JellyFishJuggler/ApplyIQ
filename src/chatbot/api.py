@@ -1,11 +1,12 @@
-from fastapi import FastAPI, Depends, HTTPException, Response, Request, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, Response, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
-from typing import Literal
+from typing import Literal, Optional
+from langchain_core.runnables import RunnableConfig
 
 from chatbot.database import sessionMaker, engine
 import chatbot.model
@@ -24,6 +25,7 @@ from chatbot.llm.tools import JobApplication
 from chatbot.job_application_merge import companies_match, normalize_company_name
 from chatbot.llm.rag import delete_user_docs as rag_db
 from chatbot.memory import delete_user_memories as memory_db
+from chatbot.llm.rag import DocumentChunk
 from .config import IS_PRODUCTION
 
 from psycopg_pool import ConnectionPool
@@ -675,33 +677,85 @@ def verify_otp(credentials: VerifyOTP, response: Response, database: Session = D
         "username": user.username,
     }
 
-
 @app.post("/chat")
-def chat(credentials: Chat, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
-    userInput = credentials.message
-    response = _responseChatBot(_humanMessage=userInput, user_id=currentUser, thread_id=credentials.thread_id)
-    thread = (
-        database.query(ChatThread)
-        .filter(ChatThread.thread_id == credentials.thread_id, ChatThread.user_id == currentUser)
-        .first()
+async def chat(
+    message: str = Form(""),
+    thread_id: str = Form(...),
+    file: Optional[UploadFile] = File(None),
+    currentUser: str = Depends(get_current_user),
+    database: Session = Depends(get_db),
+):
+    display_text = (message or "").strip()
+
+    file_byte = None
+    mime_byte = None
+    filename = None
+
+    if file:
+        file_byte = await file.read()
+        mime_byte = file.content_type
+        filename = file.filename
+
+    if not display_text and not file_byte:
+        raise HTTPException(status_code=400, detail="No message or file provided.")
+
+    if not display_text and filename:
+        display_text = f"[Attached: {filename}]"
+
+    response = _responseChatBot(
+        _humanMessage=display_text,
+        user_id=currentUser,
+        thread_id=thread_id,
+        file_byte=file_byte,
+        mime_byte=mime_byte,
+        filename=filename,
     )
 
+    thread = (
+        database.query(ChatThread)
+        .filter(ChatThread.thread_id == thread_id, ChatThread.user_id == currentUser)
+        .first()
+    )
     if thread:
         if thread.title == "New Chat":
-            thread.title = userInput[:40]
+            thread.title = display_text[:40]
         thread.updated_at = datetime.now(timezone.utc)
     database.commit()
 
     return {
         "username": currentUser,
-        "thread_id": credentials.thread_id,
-        "HumanMessage": userInput,
+        "thread_id": thread_id,
+        "HumanMessage": display_text,
         "AIMessage": response,
+        "filename": filename,
+        "mime_type": mime_byte,
     }
 
+# def chat(credentials: Chat, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
+#     userInput = credentials.message
+#     response = _responseChatBot(_humanMessage=userInput, user_id=currentUser, thread_id=credentials.thread_id)
+#     thread = (
+#         database.query(ChatThread)
+#         .filter(ChatThread.thread_id == credentials.thread_id, ChatThread.user_id == currentUser)
+#         .first()
+#     )
 
-@app.post("/upload")
-async def upload(file: UploadFile = File(...), currentUser: str = Depends(get_current_user)):
+#     if thread:
+#         if thread.title == "New Chat":
+#             thread.title = userInput[:40]
+#         thread.updated_at = datetime.now(timezone.utc)
+#     database.commit()
+
+#     return {
+#         "username": currentUser,
+#         "thread_id": credentials.thread_id,
+#         "HumanMessage": userInput,
+#         "AIMessage": response,
+#     }
+
+
+@app.post("/library/upload")
+async def upload(file: UploadFile = File(...), currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
     raw_bytes = await file.read()
     if file.filename.lower().endswith(".txt"):
         text = raw_bytes.decode("utf-8")
@@ -711,12 +765,43 @@ async def upload(file: UploadFile = File(...), currentUser: str = Depends(get_cu
     else:
         raise HTTPException(status_code=404, detail="This file format is not supported.")
 
+    database.query(DocumentChunk).filter(
+            DocumentChunk.user_id == currentUser,
+            DocumentChunk.filename == file.filename
+        ).delete()
+    database.commit()
+
     ingest_text(text, currentUser, file.filename)
     extract_and_save_memory(currentUser, file.filename, text)
     return {
         "message": f"{file.filename} uploaded successfully."
     }
 
+@app.get("/library")
+def _getLibrary(currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
+
+    rows = database.query(
+        DocumentChunk.id,
+        DocumentChunk.filename,
+        DocumentChunk.content
+    ).filter(currentUser == DocumentChunk.user_id).all()
+
+    return [{"id": row.id, "filename":row.filename, "content": row.content} for row in rows]
+
+@app.delete("/library/{filename}")
+def _deleteEntryLibrary(filename: str , currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
+
+    row = (database.query(DocumentChunk).filter(DocumentChunk.filename == filename,
+                                        DocumentChunk.user_id == currentUser).delete())
+    database.commit()
+
+    if not row:
+        raise HTTPException(status_code=404, detail='File not found.')
+
+    return {
+        "message":"Deleted successfully!",
+        "file": filename
+    }
 
 @app.get("/history/{thread_id}")
 def _getHistory(thread_id: str, currentuser: str = Depends(get_current_user)) -> dict:
@@ -746,6 +831,23 @@ def _chatThread(database: Session = Depends(get_db), currentUser: str = Depends(
         .all()
     )
     return {"thread": thread}
+
+
+@app.delete("/threads/{thread_id}")
+def _deleteThread(thread_id: str, database: Session = Depends(get_db), currentUser: str = Depends(get_current_user)):
+    thread = (
+        database.query(ChatThread)
+        .filter(ChatThread.thread_id == thread_id, ChatThread.user_id == currentUser)
+        .first()
+    )
+    if not thread:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+
+    chat_db([thread_id])
+    database.delete(thread)
+    database.commit()
+
+    return {"message": "Chat deleted.", "thread_id": thread_id}
 
 
 @app.delete("/user/{user_id}")
@@ -1080,6 +1182,26 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
         "remaining": remaining_count,
     }
 
+
+@app.delete("/threads/{thread_id}")
+def delete_thread(thread_id: str, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
+    thread = (
+        database.query(ChatThread)
+        .filter(ChatThread.thread_id == thread_id, ChatThread.user_id == currentUser)
+        .first()
+    )
+
+    if not thread:
+        raise HTTPException(status_code=404, detail="Chat thread not found.")
+
+    database.delete(thread)
+
+    database.execute(text("DELETE FROM checkpoint_writes WHERE thread_id = :tid"), {"tid": thread_id})
+    database.execute(text("DELETE FROM checkpoint_blobs WHERE thread_id = :tid"), {"tid": thread_id})
+    database.execute(text("DELETE FROM checkpoints WHERE thread_id = :tid"), {"tid": thread_id})
+
+    database.commit()
+    return {"status": "deleted", "thread_id": thread_id}
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):

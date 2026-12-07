@@ -3,13 +3,15 @@ import {
   createThread as createThreadRequest,
   connectGmail,
   deleteUser,
+  deleteLibraryFile,
+  deleteThread as deleteThreadRequest,
+  getLibrary,
   getSession,
   getHistory,
   getThreads,
   logout,
   sendChat as sendChatRequest,
   syncGmail,
-  uploadFile,
 } from '../api.js';
 import { normalizeText, renderMarkdown } from '../utils/markdown.js';
 
@@ -28,11 +30,18 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const [file, setFile] = useState(null);
   const [uploadNotice, setUploadNotice] = useState({ text: '', success: false });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [threadMenuId, setThreadMenuId] = useState('');
   const [gmailEmail, setGmailEmail] = useState('');
   const [gmailLastSync, setGmailLastSync] = useState('');
   const [gmailNotice, setGmailNotice] = useState({ text: '', error: false });
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [syncingGmail, setSyncingGmail] = useState(false);
+  const [activeView, setActiveView] = useState('chat');
+  const [libraryItems, setLibraryItems] = useState([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryNotice, setLibraryNotice] = useState({ text: '', error: false });
+  const [selectedLibraryFile, setSelectedLibraryFile] = useState('');
+  const [deletingLibraryFile, setDeletingLibraryFile] = useState('');
 
   const chatBoxRef = useRef(null);
   const inputRef = useRef(null);
@@ -90,6 +99,14 @@ export default function ChatScreen({ username, onSessionEnd }) {
   }, [messages]);
 
   useEffect(() => {
+    if (!threadMenuId) return;
+
+    const closeMenu = () => setThreadMenuId('');
+    document.addEventListener('mousedown', closeMenu);
+    return () => document.removeEventListener('mousedown', closeMenu);
+  }, [threadMenuId]);
+
+  useEffect(() => {
     const inputElement = inputRef.current;
     if (!inputElement) return;
 
@@ -103,8 +120,8 @@ export default function ChatScreen({ username, onSessionEnd }) {
     return id;
   }
 
-  function appendError(content, retryText = null) {
-    addMessage({ role: 'error', content, retryText });
+  function appendError(content, retryText = null, retryFile = null) {
+    addMessage({ role: 'error', content, retryText, retryFile });
   }
 
   async function refreshThreads() {
@@ -119,6 +136,81 @@ export default function ChatScreen({ username, onSessionEnd }) {
       console.error('Failed to load threads:', error);
       return null;
     }
+  }
+
+  async function loadLibrary() {
+    setLibraryLoading(true);
+    setLibraryNotice({ text: '', error: false });
+    try {
+      const { ok, data } = await getLibrary();
+      if (!ok) {
+        setLibraryNotice({
+          text: typeof data.detail === 'string' ? data.detail : 'Could not load library.',
+          error: true,
+        });
+        return;
+      }
+
+      const rows = Array.isArray(data) ? data : [];
+      const grouped = new Map();
+      for (const row of rows) {
+        const name = row.filename || 'Untitled';
+        const existing = grouped.get(name);
+        if (existing) {
+          existing.chunks += 1;
+        } else {
+          grouped.set(name, { filename: name, chunks: 1 });
+        }
+      }
+      const items = Array.from(grouped.values()).sort((a, b) =>
+        a.filename.localeCompare(b.filename),
+      );
+      setLibraryItems(items);
+      setSelectedLibraryFile((current) =>
+        current && items.some((item) => item.filename === current) ? current : '',
+      );
+    } catch {
+      setLibraryNotice({ text: 'Failed to reach server.', error: true });
+    } finally {
+      setLibraryLoading(false);
+    }
+  }
+
+  async function handleDeleteLibraryFile() {
+    if (!selectedLibraryFile) {
+      setLibraryNotice({ text: 'Select a file to delete.', error: true });
+      return;
+    }
+    if (!window.confirm(`Delete "${selectedLibraryFile}" from your library?`)) return;
+
+    setDeletingLibraryFile(selectedLibraryFile);
+    setLibraryNotice({ text: '', error: false });
+    try {
+      const { ok, data } = await deleteLibraryFile(selectedLibraryFile);
+      if (!ok) {
+        setLibraryNotice({
+          text: typeof data.detail === 'string' ? data.detail : 'Could not delete file.',
+          error: true,
+        });
+        return;
+      }
+      setLibraryNotice({
+        text: data.message || `"${selectedLibraryFile}" deleted.`,
+        error: false,
+      });
+      setSelectedLibraryFile('');
+      await loadLibrary();
+    } catch {
+      setLibraryNotice({ text: 'Failed to reach server.', error: true });
+    } finally {
+      setDeletingLibraryFile('');
+    }
+  }
+
+  function openLibrary() {
+    setActiveView('library');
+    setSidebarOpen(false);
+    loadLibrary();
   }
 
   async function openThread(threadId) {
@@ -170,22 +262,61 @@ export default function ChatScreen({ username, onSessionEnd }) {
     }
   }
 
-  async function sendChat(overrideMessage = null, isRetry = false) {
-    const message = overrideMessage !== null ? overrideMessage : input;
+  async function handleDeleteThread(threadId) {
+    setThreadMenuId('');
 
-    if (!message.trim() || !currentThreadId) return;
+    const thread = threads.find((item) => item.thread_id === threadId);
+    const label = thread && thread.title ? `"${thread.title}"` : 'this chat';
+    if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return;
+
+    try {
+      const { ok, data } = await deleteThreadRequest(threadId);
+      if (!ok) {
+        appendError(
+          typeof data.detail === 'string' ? data.detail : 'Could not delete the chat.',
+        );
+        return;
+      }
+
+      const list = await refreshThreads();
+      if (!list) return;
+
+      if (threadId === currentThreadId) {
+        if (list.length > 0) {
+          await openThread(list[0].thread_id);
+        } else {
+          await createThread();
+        }
+      }
+    } catch {
+      appendError('Failed to reach server.');
+    }
+  }
+
+  async function sendChat(overrideMessage = null, isRetry = false, attachedFile = null) {
+    const message = overrideMessage !== null ? overrideMessage : input;
+    const fileToSend = attachedFile || file;
+
+    if ((!message.trim() && !fileToSend) || !currentThreadId) return;
 
     if (!isRetry) {
-      addMessage({ role: 'user', content: message });
+      const hasText = Boolean(message.trim());
+      addMessage({
+        role: 'user',
+        content: hasText ? message : `📎 ${fileToSend.name}`,
+        attachmentName: hasText && fileToSend ? fileToSend.name : '',
+      });
     }
     if (overrideMessage === null) {
       setInput('');
+      clearFile();
     }
+    setUploadNotice({ text: '', success: false });
 
     const typingId = addMessage({ role: 'ai', content: 'Thinking...', typing: true });
 
     try {
-      const { ok, status, data } = await sendChatRequest(message, currentThreadId);
+      const { ok, status, data } = await sendChatRequest(message, currentThreadId, fileToSend);
       setMessages((previous) => previous.filter((item) => item.id !== typingId));
 
       if (ok) {
@@ -196,17 +327,17 @@ export default function ChatScreen({ username, onSessionEnd }) {
           status === 401
             ? 'Unauthorized or session expired.'
             : detail || `Request failed (${status}).`;
-        appendError(errorMessage, message);
+        appendError(errorMessage, message, fileToSend);
       }
     } catch {
       setMessages((previous) => previous.filter((item) => item.id !== typingId));
-      appendError('Failed to reach server.', message);
+      appendError('Failed to reach server.', message, fileToSend);
     }
   }
 
   function handleRetry(errorMessage) {
     setMessages((previous) => previous.filter((item) => item.id !== errorMessage.id));
-    sendChat(errorMessage.retryText, true);
+    sendChat(errorMessage.retryText, true, errorMessage.retryFile || null);
   }
 
   function handleKeyDown(event) {
@@ -229,32 +360,6 @@ export default function ChatScreen({ username, onSessionEnd }) {
     setFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
-    }
-  }
-
-  async function handleUpload() {
-    if (!file) {
-      setUploadNotice({ text: 'Select a .txt or .pdf file first.', success: false });
-      return;
-    }
-
-    setUploadNotice({ text: 'Uploading & indexing...', success: false });
-
-    try {
-      const { ok, data } = await uploadFile(file);
-      if (ok) {
-        const message = data.message || `${file.name} uploaded.`;
-        clearFile();
-        setUploadNotice({ text: message, success: true });
-      } else {
-        const detail = typeof data.detail === 'string' ? data.detail : '';
-        setUploadNotice({
-          text: detail || data.message || 'Upload failed.',
-          success: false,
-        });
-      }
-    } catch {
-      setUploadNotice({ text: 'Server error or connection failed.', success: false });
     }
   }
 
@@ -362,18 +467,47 @@ export default function ChatScreen({ username, onSessionEnd }) {
         <div className="side-label">Chats</div>
         <div className="thread-list" id="thread-list">
           {threads.map((thread) => (
-            <button
-              key={thread.thread_id}
-              className={`thread-chip${thread.thread_id === currentThreadId ? ' active' : ''}`}
-              data-thread-id={thread.thread_id}
-              title={thread.title || 'New Chat'}
-              onClick={() => {
-                openThread(thread.thread_id);
-                setSidebarOpen(false);
-              }}
-            >
-              {thread.title || 'New Chat'}
-            </button>
+            <div key={thread.thread_id} className="thread-item">
+              <div className="thread-row">
+                <button
+                  className={`thread-chip${thread.thread_id === currentThreadId ? ' active' : ''}`}
+                  data-thread-id={thread.thread_id}
+                  title={thread.title || 'New Chat'}
+                  onClick={() => {
+                    openThread(thread.thread_id);
+                    setSidebarOpen(false);
+                    setThreadMenuId('');
+                  }}
+                >
+                  {thread.title || 'New Chat'}
+                </button>
+                <button
+                  type="button"
+                  className={`thread-menu-btn${threadMenuId === thread.thread_id ? ' active' : ''}`}
+                  aria-label={`Options for ${thread.title || 'New Chat'}`}
+                  aria-expanded={threadMenuId === thread.thread_id}
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onClick={() =>
+                    setThreadMenuId((open) =>
+                      open === thread.thread_id ? '' : thread.thread_id,
+                    )
+                  }
+                >
+                  ⋯
+                </button>
+              </div>
+              {threadMenuId === thread.thread_id && (
+                <div className="thread-menu" onMouseDown={(event) => event.stopPropagation()}>
+                  <button
+                    type="button"
+                    className="thread-menu-delete"
+                    onClick={() => handleDeleteThread(thread.thread_id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              )}
+            </div>
           ))}
         </div>
         <div className="side-footer">
@@ -432,82 +566,160 @@ export default function ChatScreen({ username, onSessionEnd }) {
             ☰
           </button>
           <span className="title">Knowledge Assistant</span>
-        </div>
-
-        <div id="chat-box" ref={chatBoxRef}>
-          {messages.length === 0 && (
-            <div className="empty-state" id="empty-state">
-              <div className="hero">What can I help with?</div>
-              Upload a <b>.txt</b> or <b>.pdf</b> using the 📎 button, then ask questions
-              grounded in your files.
-            </div>
-          )}
-
-          {messages.map((message, index) => (
-            <MessageRow
-              key={message.id}
-              message={message}
-              continuedAssistant={
-                message.role === 'ai' && hasVisibleAssistantInCurrentTurn(messages, index)
-              }
-              onResend={(content) => sendChat(content, false)}
-              onRetry={handleRetry}
-            />
-          ))}
-        </div>
-
-        <div className="chat-footer">
-          {file && (
-            <div className="file-chip" id="file-chip">
-              <span>📄</span>
-              <span id="file-name-display">{file.name}</span>
-              <button className="upload-btn" onClick={handleUpload}>
-                Upload
-              </button>
-              <button className="chip-x" onClick={clearFile} aria-label="Remove file">
-                ✕
-              </button>
-            </div>
-          )}
-
-          <div
-            id="upload-message"
-            className={uploadNotice.success ? 'success' : ''}
-          >
-            {uploadNotice.text}
-          </div>
-
-          <div className="composer">
-            <label className="attach" htmlFor="upload-file" title="Attach .txt or .pdf">
-              <PaperclipIcon />
-            </label>
-            <input
-              type="file"
-              id="upload-file"
-              accept=".txt,.pdf"
-              className="hidden"
-              ref={fileInputRef}
-              onChange={handleFileChange}
-            />
-            <textarea
-              id="chat-input"
-              ref={inputRef}
-              rows={1}
-              placeholder="Ask anything about your documents..."
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              onKeyDown={handleKeyDown}
-            />
-            <button className="send-btn" onClick={() => sendChat()} aria-label="Send">
-              <SendIcon />
+          <div className="top-tabs" aria-label="View">
+            <button
+              className={`top-tab${activeView === 'chat' ? ' active' : ''}`}
+              onClick={() => setActiveView('chat')}
+            >
+              Chat
+            </button>
+            <button
+              className={`top-tab${activeView === 'library' ? ' active' : ''}`}
+              onClick={openLibrary}
+            >
+              Library
             </button>
           </div>
-
-          <div className="disclaimer">
-            Answers are generated from your uploaded documents. Shift + Enter for a new
-            line.
-          </div>
         </div>
+
+        {activeView === 'chat' ? (
+          <>
+            <div id="chat-box" ref={chatBoxRef}>
+              {messages.length === 0 && (
+                <div className="empty-state" id="empty-state">
+                  <div className="hero">What can I help with?</div>
+                  Attach an <b>image</b>, <b>PDF</b>, or <b>text file</b> using the 📎 button,
+                  add a message, and send.
+                </div>
+              )}
+
+              {messages.map((message, index) => (
+                <MessageRow
+                  key={message.id}
+                  message={message}
+                  continuedAssistant={
+                    message.role === 'ai' && hasVisibleAssistantInCurrentTurn(messages, index)
+                  }
+                  onResend={(content) => sendChat(content, false)}
+                  onRetry={handleRetry}
+                />
+              ))}
+            </div>
+
+            <div className="chat-footer">
+              {file && (
+                <div className="file-chip" id="file-chip">
+                  <span>📎</span>
+                  <span id="file-name-display">{file.name}</span>
+                  <span className="file-chip-hint">Sent with your message</span>
+                  <button className="chip-x" onClick={clearFile} aria-label="Remove file">
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              <div
+                id="upload-message"
+                className={uploadNotice.success ? 'success' : ''}
+              >
+                {uploadNotice.text}
+              </div>
+
+              <div className="composer">
+                <label
+                  className="attach"
+                  htmlFor="upload-file"
+                  title="Attach an image, PDF, or text file"
+                >
+                  <PaperclipIcon />
+                </label>
+                <input
+                  type="file"
+                  id="upload-file"
+                  accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp,text/plain,text/markdown,application/pdf,image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  ref={fileInputRef}
+                  onChange={handleFileChange}
+                />
+                <textarea
+                  id="chat-input"
+                  ref={inputRef}
+                  rows={1}
+                  placeholder="Ask anything, or attach a file..."
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  onKeyDown={handleKeyDown}
+                />
+                <button className="send-btn" onClick={() => sendChat()} aria-label="Send">
+                  <SendIcon />
+                </button>
+              </div>
+
+              <div className="disclaimer">
+                Attach images, PDFs, or text files to your message. Shift + Enter for a new
+                line.
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="library-view">
+            <div className="library-panel">
+              <div className="library-header">
+                <div>
+                  <div className="library-title">Library</div>
+                  <div className="library-subtitle">
+                    Your uploaded documents. Select a file to remove it from the knowledge base.
+                  </div>
+                </div>
+                <button className="library-refresh-btn" onClick={loadLibrary} disabled={libraryLoading}>
+                  {libraryLoading ? 'Loading…' : 'Refresh'}
+                </button>
+              </div>
+
+              {libraryNotice.text && (
+                <div className={`library-notice${libraryNotice.error ? ' error' : ''}`} role="status">
+                  {libraryNotice.text}
+                </div>
+              )}
+
+              {libraryLoading && libraryItems.length === 0 ? (
+                <div className="library-empty">Loading files…</div>
+              ) : libraryItems.length === 0 ? (
+                <div className="library-empty">No files in your library yet.</div>
+              ) : (
+                <ul className="library-list">
+                  {libraryItems.map((item) => (
+                    <li key={item.filename}>
+                      <label className={`library-item${selectedLibraryFile === item.filename ? ' selected' : ''}`}>
+                        <input
+                          type="radio"
+                          name="library-file"
+                          className="library-tick"
+                          checked={selectedLibraryFile === item.filename}
+                          onChange={() => setSelectedLibraryFile(item.filename)}
+                        />
+                        <span className="library-file-name">{item.filename}</span>
+                        <span className="library-file-meta">
+                          {item.chunks} {item.chunks === 1 ? 'chunk' : 'chunks'}
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <div className="library-actions">
+                <button
+                  className="library-delete-btn"
+                  onClick={handleDeleteLibraryFile}
+                  disabled={!selectedLibraryFile || !!deletingLibraryFile}
+                >
+                  {deletingLibraryFile ? 'Deleting…' : 'Delete selected file'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );
@@ -537,7 +749,12 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
   if (message.role === 'user') {
     return (
       <div className="msg-row user">
-        <div className="chat-msg user">{message.content}</div>
+        <div className="chat-msg user">
+          <div className="message-text">{message.content}</div>
+          {message.attachmentName && (
+            <div className="msg-attachment">📎 {message.attachmentName}</div>
+          )}
+        </div>
         <button
           type="button"
           className="resend-btn"

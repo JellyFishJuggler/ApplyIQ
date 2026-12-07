@@ -11,12 +11,17 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from langchain_core.runnables import RunnableConfig
 from dotenv import load_dotenv
 from typing_extensions import TypedDict, Annotated
+from typing import Optional
 
 from chatbot.memory import delete_user_memories
 from chatbot.memory import delete_user_memories
 from src.chatbot.llm.rag import retrieve_context
 from src.chatbot.llm.tools import search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool
 from src.chatbot.memory import get_memory, delete_user_memories, add_memory
+from fastapi import HTTPException
+from pypdf import PdfReader
+from io import BytesIO
+import base64
 import os
 
 load_dotenv()
@@ -107,11 +112,42 @@ def extract_text(content) -> str:
     return str(content)
 
 
-def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', chatGraph: StateGraph = graph):
+def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', file_byte: Optional[bytes] = None, mime_byte: Optional[str] = None, filename: Optional[str] = None, chatGraph: StateGraph = graph):
 
     config = {"configurable":{"thread_id":thread_id, "user_id":user_id}}
-    response = graph.invoke({"messages":[HumanMessage(_humanMessage)]}, config=config)
-    # print(f'Type of response : {type(response)} || Response: {response}')
+
+    mime = (mime_byte or "").lower()
+    
+    match mime:
+         case "":
+             message_content = _humanMessage
+
+         case "image/png" | "image/jpeg" | "image/webp":
+             b64_image = base64.b64encode(file_byte).decode("utf-8")
+             prompt = _humanMessage.strip() or "Analyze this image and help me with it."
+             message_content = [
+                 {"type": "text", "text": prompt},
+                 {
+                     "type": "image_url",
+                     "image_url": {"url": f"data:{mime};base64,{b64_image}"},
+                 },
+             ]
+
+         case "application/pdf":
+             reader = PdfReader(BytesIO(file_byte))
+             extracted_text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+             prompt = _humanMessage.strip() or "Summarize and analyze this attached PDF."
+             message_content = f"[Attached PDF: {filename}]\n{extracted_text}\n\n{prompt}"
+
+         case "text/plain" | "text/markdown":
+             extracted_text = file_byte.decode("utf-8", errors="replace").strip()
+             prompt = _humanMessage.strip() or "Summarize and analyze this attached file."
+             message_content = f"[Attached File: {filename}]\n{extracted_text}\n\n{prompt}"
+
+         case _:
+             raise HTTPException(status_code=400, detail=f"Unsupported file type: {mime}")
+
+    response = chatGraph.invoke({"messages": [HumanMessage(content=message_content)]}, config=config)
     content_response = response["messages"][-1].content
     return extract_text(content_response)
 

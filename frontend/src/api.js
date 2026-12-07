@@ -74,19 +74,19 @@ export function getHistory(threadId) {
   return request(`/history/${encodeURIComponent(threadId)}`);
 }
 
-export function sendChat(message, threadId) {
-  return request('/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, thread_id: threadId }),
-  });
+export function deleteThread(threadId) {
+  return request(`/threads/${encodeURIComponent(threadId)}`, { method: 'DELETE' });
 }
 
-export function uploadFile(file) {
+export function sendChat(message, threadId, file = null) {
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append('message', message);
+  formData.append('thread_id', threadId);
+  if (file) {
+    formData.append('file', file);
+  }
 
-  return request('/upload', {
+  return request('/chat', {
     method: 'POST',
     body: formData,
   });
@@ -94,4 +94,12 @@ export function uploadFile(file) {
 
 export function deleteUser(username) {
   return request(`/user/${encodeURIComponent(username)}`, { method: 'DELETE' });
+}
+
+export function getLibrary() {
+  return request('/library');
+}
+
+export function deleteLibraryFile(filename) {
+  return request(`/library/${encodeURIComponent(filename)}`, { method: 'DELETE' });
 }

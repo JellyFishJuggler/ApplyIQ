@@ -12,13 +12,13 @@ const apiRoutes = [
   '/verify-otp',
   '/me',
   '/chat',
-  '/upload',
   '/history',
   '/threads',
   '/user',
   '/health',
   '/auth/gmail',
   '/gmail',
+  '/library',
 ];
 
 export default defineConfig({
