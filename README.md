@@ -97,13 +97,6 @@ SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
 ENV=production              # only on HTTPS hosts; omit locally
 
-# LangSmith tracing (local agent environment)
-LANGSMITH_TRACING=true
-LANGSMITH_API_KEY=your-langsmith-api-key
-LANGSMITH_ENDPOINT=https://api.smith.langchain.com
-LANGSMITH_AGENT_ID=career-chatbot
-LANGSMITH_AGENT_ENVIRONMENT=local
-
 # Optional: Gmail inbox sync
 GOOGLE_CLIENT_ID=your-google-oauth-client-id
 GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
@@ -252,6 +245,13 @@ Environment variables to set on the host:
 | `SMTP_EMAIL`, `SMTP_PASSWORD` | OTP email delivery |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GMAIL_REDIRECT_URI` | Gmail inbox sync (optional) |
 | `ENV` | `production` enables `Secure` auth cookies on HTTPS |
+| `LANGSMITH_TRACING` | Set to `true` to enable automatic LangChain/LangGraph traces |
+| `LANGSMITH_API_KEY` | LangSmith API key with trace write access |
+| `LANGSMITH_ENDPOINT` | `https://api.smith.langchain.com` |
+| `LANGSMITH_AGENT_ID` | `career-chatbot` |
+| `LANGSMITH_AGENT_ENVIRONMENT` | `production` |
+
+For Render, add the LangSmith values under the service's **Environment** settings. The application reads them from the process environment at runtime; keep the API key in Render's secret environment settings. Tracing is automatic for the LangChain/LangGraph agent and remains disabled locally when these variables are absent.
 
 Start command:
 
