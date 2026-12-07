@@ -1,5 +1,9 @@
 import argparse
-import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 import gspread
 import pandas as pd
@@ -8,7 +12,7 @@ from gspread.utils import ValueRenderOption
 from src.chatbot.date_utils import normalize_tracker_date
 from src.chatbot.llm.tools import upsert_job_application
 
-load_dotenv()
+load_dotenv(ROOT / ".env")
 
 parser = argparse.ArgumentParser(
     description="Import Google Sheets job applications for a chatbot username."

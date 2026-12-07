@@ -97,15 +97,20 @@ SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
 ENV=production              # only on HTTPS hosts; omit locally
 
-# Optional: only needed by import_tracker.py
+# Optional: Gmail inbox sync
+GOOGLE_CLIENT_ID=your-google-oauth-client-id
+GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
+GMAIL_REDIRECT_URI=http://127.0.0.1:8000/auth/gmail/callback
+
+# Optional: only needed by scripts/import_tracker.py
 GOOGLE_APPLICATION_CREDENTIALS=credentials/google-sheets-service-account.json
 ```
 
-> `DATABASE_URL` accepts both `postgres://` and `postgresql://` URLs and is normalized to the `psycopg` driver automatically. Neon connection strings work as-is; keep `sslmode=require`. Legacy `GEMINI_API_KEY` values are still accepted as a fallback for `GOOGLE_API_KEY`; `SECRET_KEY` is still accepted as a fallback for `JWT_SECRET_KEY`. `SMTP_SERVER` and `SMTP_PORT` default to `smtp.gmail.com:587`.
+> `DATABASE_URL` accepts both `postgres://` and `postgresql://` URLs and is normalized to the `psycopg` driver automatically. Neon connection strings work as-is; keep `sslmode=require`. Legacy `GEMINI_API_KEY` values are still accepted as a fallback for `GOOGLE_API_KEY`; `SECRET_KEY` is still accepted as a fallback for `JWT_SECRET_KEY`. `SMTP_SERVER` and `SMTP_PORT` default to `smtp.gmail.com:587`. The Gmail settings also accept `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GMAIL_REDIRECT_URL` as aliases.
 
 ### Import job applications from Google Sheets
 
-`import_tracker.py` reads the `Applications` tab (column headers on row 4) of the configured private Google Sheet and upserts its rows into PostgreSQL. To authorize it:
+`scripts/import_tracker.py` reads the `Applications` tab (column headers on row 4) of the configured private Google Sheet and upserts its rows into PostgreSQL. To authorize it:
 
 1. Enable the Google Sheets API in a Google Cloud project and create a service account.
 2. Save its JSON key as `credentials/google-sheets-service-account.json` (this directory is ignored by Git).
@@ -113,7 +118,7 @@ GOOGLE_APPLICATION_CREDENTIALS=credentials/google-sheets-service-account.json
 4. Set `GOOGLE_APPLICATION_CREDENTIALS=credentials/google-sheets-service-account.json` in `.env`, then run with the chatbot username that should own the imported rows:
 
    ```bash
-   uv run python import_tracker.py --user-id <username>
+   uv run python scripts/import_tracker.py --user-id <username>
    ```
 
 The `Applications` tab must have these headers on row 4: `Company`, `Role`, `Status`, `Role Track`, `Source`, `Date Applied`, `Contact / Referral`, `Follow-up Date`, `Job Link`, and `Notes`.
@@ -137,7 +142,7 @@ npm run build
 cd ..
 ```
 
-Visit <http://127.0.0.1:8000>. FastAPI serves `frontend/dist/index.html` (falling back to the legacy `src/chatbot/index.html` when no build exists). The UI and API share the same origin, so auth cookies are first-party. Interactive docs are at <http://127.0.0.1:8000/docs> and the health check is at <http://127.0.0.1:8000/health>.
+Visit <http://127.0.0.1:8000>. FastAPI serves `frontend/dist/index.html`; if the build is missing it returns a `503` asking you to run the frontend build. The UI and API share the same origin, so auth cookies are first-party. Interactive docs are at <http://127.0.0.1:8000/docs> and the health check is at <http://127.0.0.1:8000/health>.
 
 For frontend development with hot reload, run `npm run dev` inside `frontend/` and open <http://localhost:5173>. Vite proxies `/login`, `/chat`, `/threads`, and the other API routes to `http://127.0.0.1:8000`; set `VITE_BACKEND_URL` to point at a different backend.
 
@@ -152,7 +157,7 @@ For frontend development with hot reload, run `npm run dev` inside `frontend/` a
 
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/` | — | Serves the built React app (or legacy `index.html`) |
+| `GET` | `/` | — | Serves the built React app |
 | `GET` | `/health` | — | Health check (`{"api_status": "live"}`) |
 | `POST` | `/signup` | — | Create account, email an OTP |
 | `POST` | `/verify-otp` | — | Verify OTP, set auth cookie |
@@ -165,6 +170,9 @@ For frontend development with hot reload, run `npm run dev` inside `frontend/` a
 | `POST` | `/threads` | cookie | Start a new chat thread |
 | `GET` | `/threads` | cookie | List the user's threads |
 | `DELETE` | `/user/{user_id}` | cookie | Delete account and all associated data |
+| `GET` | `/auth/gmail/connect` | cookie | Start the Gmail OAuth flow |
+| `GET` | `/auth/gmail/callback` | — | OAuth callback; stores the refresh token |
+| `POST` | `/gmail/sync` | cookie | Sync job-application emails from Gmail |
 
 Authenticated endpoints read the `access_token` cookie. Buried in the code is also an `HTTPBearer` scheme for future Bearer-token use.
 
@@ -173,31 +181,51 @@ Authenticated endpoints read the `access_token` cookie. Buried in the code is al
 ## 📁 Project layout
 
 ```
-app.py                # Hugging Face Space entrypoint (uvicorn on :7860)
-import_tracker.py     # One-off Google Sheets → Postgres job application import
-frontend/             # React + Vite chat workspace
-├── index.html
-├── vite.config.js    # Dev server + API proxy to FastAPI
-└── src/
-    ├── App.jsx       # Session restore and auth/OTP/chat screen switching
-    ├── api.js        # Typed-free fetch wrappers for the FastAPI routes
-    ├── components/   # AuthScreen, OtpScreen, ChatScreen
-    ├── utils/        # Markdown renderer and text normalization
-    └── styles.css    # Original dark chat workspace theme
-src/chatbot/
-├── api.py            # FastAPI routes, UI, auth, email OTP, file upload, CORS for Vite
-├── config.py         # Production flag and API key normalization
-├── database.py       # SQLAlchemy engine/session for DATABASE_URL (psycopg)
-├── model.py          # User and ChatThread tables
-├── llm_model.py      # LangGraph agent, Gemini → Ollama fallback, Postgres checkpointer
-├── memory.py         # Per-user long-term memories + LLM upload summaries (Postgres)
-├── index.html        # Legacy single-page UI (fallback when frontend/dist is absent)
-└── llm/
-    ├── rag.py        # Chunking, Gemini embeddings, pgvector ingest/retrieval
-    └── tools.py      # Career, memory, and job-tracker tools (+ job_applications table)
+.
+├── app.py                    # Deployment entrypoint (uvicorn on :7860)
+├── Dockerfile
+├── pyproject.toml            # Python metadata and dependencies (uv)
+├── uv.lock
+├── requirements.txt          # Hugging Face Space dependency list
+├── .env.example
+├── docs/
+│   ├── README.md
+│   └── notes/                # Local, gitignored debugging notes
+├── scripts/
+│   └── import_tracker.py     # Google Sheets → Postgres job application import
+├── credentials/              # OAuth / service-account JSON keys (gitignored)
+├── media/                    # Local recordings and demos (gitignored)
+├── frontend/                 # React + Vite chat workspace
+│   ├── index.html
+│   ├── vite.config.js        # Dev server + API proxy to FastAPI
+│   ├── public/
+│   ├── dist/                 # Generated build served by FastAPI (gitignored)
+│   └── src/
+│       ├── App.jsx           # Session restore and auth/OTP/chat switching
+│       ├── api.js            # Fetch wrappers for the FastAPI routes
+│       ├── components/       # AuthScreen, OtpScreen, ChatScreen
+│       ├── utils/            # Markdown renderer + text normalization
+│       ├── main.jsx
+│       └── styles.css        # Dark chat workspace theme
+├── src/
+│   └── chatbot/              # Python application package
+│       ├── api.py            # FastAPI routes, auth, OTP, uploads, Gmail
+│       ├── config.py         # Production flag and API key normalization
+│       ├── database.py       # SQLAlchemy engine/session for DATABASE_URL
+│       ├── date_utils.py     # Job-application date normalization
+│       ├── gmail_oauth.py    # Encrypted Gmail OAuth state helpers
+│       ├── job_application_merge.py
+│       ├── model.py          # User, ChatThread, ProcessedEmail tables
+│       ├── llm_model.py      # LangGraph agent + Gemini/Ollama fallback
+│       ├── memory.py         # Long-term memories and upload summaries
+│       └── llm/
+│           ├── rag.py        # Chunking, embeddings, pgvector ingest/retrieval
+│           └── tools.py      # Career, memory, and job-tracker tools
+└── tests/
+    └── test_job_application_merge.py
 ```
 
-All persistent state lives in Postgres. `.env` is gitignored.
+All persistent state lives in Postgres. `.env`, `credentials/`, `media/`, and generated build output are gitignored.
 
 ---
 
@@ -213,6 +241,7 @@ Environment variables to set on the host:
 | `DATABASE_URL` | Postgres connection string with pgvector enabled |
 | `JWT_SECRET_KEY` | Strong random string for signing auth cookies |
 | `SMTP_EMAIL`, `SMTP_PASSWORD` | OTP email delivery |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GMAIL_REDIRECT_URI` | Gmail inbox sync (optional) |
 | `ENV` | `production` enables `Secure` auth cookies on HTTPS |
 
 Start command:
@@ -230,12 +259,12 @@ Notes before going public:
 - OTPs are 4 digits with no rate limiting — add throttling before exposing the service broadly.
 - Enable `pgvector` in the target database before the first boot; startup creates the application tables, not the extension.
 - The embedding column is fixed at 768 dimensions (`gemini-embedding-001`). Changing the embedding model or dimensions requires dropping `document_chunks` and re-uploading documents.
-- Data from older SQLite/ChromaDB versions is not migrated automatically; `app.db`, `chat_memory.db`, `job_tracker.db`, and `chroma_db/` are no longer read.
+- Data from older SQLite/ChromaDB versions is not migrated automatically; `chat_memory.db`, `job_tracker.db`, and `chroma_db/` are no longer read.
 - The Ollama fallback is optional. Without a reachable Ollama server and the `qwen2.5:7b` model, Gemini remains the only LLM and its errors surface directly.
 
 ### Hugging Face Space (Gradio Blank + FastAPI custom UI)
 
-Create a Space with **Gradio → Blank** on CPU basic (2 vCPU / 16 GB / free) and upload this repo's root. Root `app.py` serves the FastAPI app — including the built React frontend, or the legacy `index.html` if `frontend/dist` is absent — via uvicorn on port `7860`; `gradio` is in `requirements.txt` for the Space SDK.
+Create a Space with **Gradio → Blank** on CPU basic (2 vCPU / 16 GB / free) and upload this repo's root. Build the frontend first (`cd frontend && npm install && npm run build`) so `frontend/dist` is present, or use a Docker Space so the included `Dockerfile` builds it. Root `app.py` then serves the FastAPI app with React from `frontend/dist` via uvicorn on port `7860`; `gradio` is in `requirements.txt` for the Space SDK.
 
 Set these under **Settings → Variables and secrets**:
 
@@ -246,6 +275,7 @@ Set these under **Settings → Variables and secrets**:
 | `GOOGLE_API_KEY` | Secret | Gemini API key |
 | `SECRET_KEY` | Secret | Random signing key (`JWT_SECRET_KEY` also works) |
 | `SMTP_EMAIL`, `SMTP_PASSWORD`, `SMTP_SERVER`, `SMTP_PORT` | Secrets | OTP email settings |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GMAIL_REDIRECT_URI` | Secrets | Gmail inbox sync (optional) |
 
 Run `CREATE EXTENSION IF NOT EXISTS vector;` once in the Neon SQL editor before the first deploy. Because state lives in Neon, accounts, chats, and uploaded documents survive Space restarts.
 

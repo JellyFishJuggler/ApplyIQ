@@ -20,9 +20,8 @@ env/
 .env
 .env.*
 !.env.example
+# Google OAuth and service-account keys (store them in credentials/)
 /credentials/
-# Google OAuth and service-account keys
-tinder-clone-84ab5-d13759f9f2ea.json
 client_secret_*.json
 *service-account*.json
 *service_account*.json
@@ -39,6 +38,9 @@ htmlcov/
 
 # Local notes / debug logs
 gemini_bug.md
+
+# Local media (screen recordings, demos)
+/media/
 
 # Operating system files
 .DS_Store

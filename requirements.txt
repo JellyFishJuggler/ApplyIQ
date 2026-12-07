@@ -27,5 +27,15 @@ python-dotenv
 pypdf
 typing-extensions
 
+# Google APIs (Gmail sync + Sheets import)
+google-api-python-client
+google-auth
+google-auth-oauthlib
+cryptography
+
+# Data import
+pandas
+gspread
+
 # Required by the Hugging Face Gradio Space SDK (not imported by app code)
 gradio

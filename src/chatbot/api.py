@@ -83,8 +83,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-INDEX_HTML = Path(__file__).with_name("index.html")
-FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 
 DB_URL = os.getenv("DATABASE_URL")
 
@@ -381,12 +381,16 @@ def _binary_search_application_by_company(
 
 def _gmail_target_terms(applications: list[JobApplication]) -> tuple[list[str], list[str]]:
     companies = sorted({application.company.strip() for application in applications if application.company.strip()}, key=str.casefold)
-    contacts = sorted({
-        address
-        for application in applications
-        for address in _gmail_email_addresses(application.contact_referral or "")
-    })
-    return companies, contacts
+    contacts: set[str] = set()
+    for application in applications:
+        for address in _gmail_email_addresses(application.contact_referral or ""):
+            contacts.add(address)
+            contacts.add(address.rsplit("@", 1)[1])
+        if application.job_link:
+            link_host = urlparse(application.job_link).hostname
+            if link_host:
+                contacts.add(link_host.casefold().removeprefix("www."))
+    return companies, sorted(contacts)
 
 
 def _gmail_target_query(company: str, contacts: list[str]) -> str:
@@ -395,6 +399,51 @@ def _gmail_target_query(company: str, contacts: list[str]) -> str:
     for address in contacts:
         terms.extend((f"from:{address}", f"to:{address}"))
     return " ".join(terms)
+
+
+def _gmail_sender_is_sent_recipient(sender: str, sent_addresses: set[str]) -> bool:
+    return bool(_gmail_email_addresses(sender) & sent_addresses)
+
+
+def _gmail_sent_allowlist(gmail) -> tuple[set[str], set[str]]:
+    recipient_addresses: set[str] = set()
+    thread_ids: set[str] = set()
+    page_token = None
+
+    while True:
+        result = _execute_gmail_request(gmail.users().messages().list(
+            userId="me",
+            q="newer_than:14d in:sent",
+            maxResults=100,
+            pageToken=page_token,
+        ))
+        for item in result.get("messages", []) or []:
+            message_id = item.get("id")
+            thread_id = item.get("threadId")
+            if thread_id:
+                thread_ids.add(thread_id)
+            if not message_id:
+                continue
+            message = _execute_gmail_request(gmail.users().messages().get(
+                userId="me",
+                id=message_id,
+                format="metadata",
+                metadataHeaders=["To", "Cc", "Bcc"],
+            ))
+            if message.get("threadId"):
+                thread_ids.add(message["threadId"])
+            headers = {
+                header.get("name", "").casefold(): header.get("value", "")
+                for header in (message.get("payload", {}).get("headers") or [])
+            }
+            for name in ("to", "cc", "bcc"):
+                recipient_addresses.update(_gmail_email_addresses(headers.get(name, "")))
+
+        page_token = result.get("nextPageToken")
+        if not page_token:
+            break
+
+    return recipient_addresses, thread_ids
 
 
 def _matching_gmail_application(
@@ -483,9 +532,15 @@ def _gmail_403_detail(reason: str, message: str) -> str:
 @app.get("/", include_in_schema=False)
 def serve_ui():
     built_index = FRONTEND_DIST / "index.html"
-    if built_index.is_file():
-        return FileResponse(built_index)
-    return FileResponse(INDEX_HTML)
+    if not built_index.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Frontend build not found. Run `cd frontend && npm install "
+                "&& npm run build` and restart the server."
+            ),
+        )
+    return FileResponse(built_index)
 
 
 @app.get("/health", include_in_schema=False)
@@ -792,8 +847,6 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
         .all()
     )
     company_targets, contact_targets = _gmail_target_terms(known_applications)
-    if not company_targets:
-        return {"scanned": 0, "updated_count": 0, "updates": [], "last_gmail_sync": user.last_gmail_sync, "remaining": 0}
 
     client_id = get_oauth_setting("GOOGLE_CLIENT_ID")
     client_secret = get_oauth_setting("GOOGLE_CLIENT_SECRET")
@@ -818,13 +871,25 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
 
     try:
         gmail = build("gmail", "v1", credentials=credentials, cache_discovery=False)
+        sent_recipient_addresses, sent_thread_ids = _gmail_sent_allowlist(gmail)
         update_terms = '"application" applied assessment interview offer unfortunately "Application Feedback" "Update on your application"'
         candidate_ids: list[str] = []
         target_terms = (
             [_gmail_target_query(company, []) for company in company_targets]
             + [f"from:{address}" for address in contact_targets]
             + [f"to:{address}" for address in contact_targets]
+            + [f"from:{address}" for address in sorted(sent_recipient_addresses)]
+            + [f"to:{address}" for address in sorted(sent_recipient_addresses)]
+            + [f"thread:{thread_id}" for thread_id in sorted(sent_thread_ids)]
         )
+        if not target_terms:
+            return {
+                "scanned": 0,
+                "updated_count": 0,
+                "updates": [],
+                "last_gmail_sync": user.last_gmail_sync,
+                "remaining": 0,
+            }
         seen_ids: set[str] = set()
         for start in range(0, len(target_terms), 20):
             target_group = " ".join(target_terms[start : start + 20])
@@ -911,7 +976,10 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
         sender = headers.get("from", "")
         body = _decode_gmail_body(message.get("payload", {}))
         target_application = _matching_gmail_application(sender, known_applications, subject, body)
-        if target_application is None:
+        sender_addresses = _gmail_email_addresses(sender)
+        sent_recipient_match = bool(sender_addresses & sent_recipient_addresses)
+        sent_thread_match = message.get("threadId") in sent_thread_ids
+        if target_application is None and not sent_recipient_match and not sent_thread_match:
             database.execute(
                 pg_insert(ProcessedEmail)
                 .values(user_id=currentUser, gmail_msg_id=message_id, processed_at=now)
@@ -939,15 +1007,22 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
             company_row = _binary_search_application_by_company(
                 known_applications, classification.company
             )
-            matching_rows = [
-                application for application in known_applications
-                if companies_match(application.company, (company_row or target_application).company)
-            ]
-            matched_row = next(
-                (application for application in matching_rows
-                 if application.role.casefold().strip() == classification.role.casefold().strip()),
-                company_row or target_application,
-            )
+            base_application = company_row or target_application
+            if base_application is not None:
+                matching_rows = [
+                    application for application in known_applications
+                    if companies_match(application.company, base_application.company)
+                ]
+                matched_row = next(
+                    (application for application in matching_rows
+                     if application.role.casefold().strip() == classification.role.casefold().strip()),
+                    base_application,
+                )
+                matched_company = matched_row.company
+                matched_role = matched_row.role
+            else:
+                matched_company = classification.company
+                matched_role = classification.role
             sent_date = None
             if classification.status == "Applied":
                 try:
@@ -961,8 +1036,8 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
 
             update = upsert_job_application(
                 user_id=currentUser,
-                company=matched_row.company,
-                role=matched_row.role,
+                company=matched_company,
+                role=matched_role,
                 status=classification.status,
                 source="Gmail",
                 date_applied=sent_date or "",
