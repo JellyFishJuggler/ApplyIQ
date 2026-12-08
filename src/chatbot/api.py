@@ -883,7 +883,7 @@ def _deleteEntryLibrary(filename: str , currentUser: str = Depends(get_current_u
 @app.get("/history/{thread_id}")
 def _getHistory(thread_id: str, currentuser: str = Depends(get_current_user), database: Session = Depends(get_db)) -> dict:
     
-    thread = (database.query(ChatThread).filter(currentuser == ChatThread.user_id, thread_id == ChatThread.thread_id.first()))
+    thread = (database.query(ChatThread).filter(currentuser == ChatThread.user_id, thread_id == ChatThread.thread_id).first())
     
     if thread and thread.messages:
         return {"history":thread.messages}
