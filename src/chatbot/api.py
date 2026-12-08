@@ -8,9 +8,9 @@ from pwdlib import PasswordHash
 from typing import Literal, Optional
 from langchain_core.runnables import RunnableConfig
 
-from chatbot.database import sessionMaker, engine
+from chatbot.database import Base, sessionMaker, engine
 import chatbot.model
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 from sqlalchemy import text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -754,10 +754,13 @@ async def chat(
     database: Session = Depends(get_db),
 ):
     display_text = (message or "").strip()
+    if not display_text and file:
+        display_text = f"[Attached: {file.filename}]"
 
     file_byte = None
     mime_byte = None
     filename = None
+
 
     if file:
         file_byte = await file.read()
@@ -788,6 +791,12 @@ async def chat(
         if thread.title == "New Chat":
             thread.title = display_text[:40]
         thread.updated_at = datetime.now(timezone.utc)
+
+        attachment_name = ""
+        if filename:
+            attachment_name = "Image" if mime_byte and mime_byte.startswith("image/") else filename
+
+        thread_messages = list(thread.messages or []) + [{"role": "user", "content": display_text, "attachmentName": attachment_name}, {"role": "assistant", "content": response, "attachmentName": ""}]
     database.commit()
 
     return {
@@ -872,7 +881,13 @@ def _deleteEntryLibrary(filename: str , currentUser: str = Depends(get_current_u
     }
 
 @app.get("/history/{thread_id}")
-def _getHistory(thread_id: str, currentuser: str = Depends(get_current_user)) -> dict:
+def _getHistory(thread_id: str, currentuser: str = Depends(get_current_user), database: Session = Depends(get_db)) -> dict:
+    
+    thread = (database.query(ChatThread).filter(currentuser == ChatThread.user_id, thread_id == ChatThread.thread_id.first()))
+    
+    if thread and thread.messages:
+        return {"history":thread.messages}
+    
     history = []
     for message in getHistory(thread_id=thread_id):
         content = message["content"]
@@ -915,16 +930,16 @@ def _newChat(database: Session = Depends(get_db), currentUser: str = Depends(get
     database.refresh(new_thread)
     return new_thread
 
-
 @app.get("/threads")
 def _chatThread(database: Session = Depends(get_db), currentUser: str = Depends(get_current_user)):
-    thread = (
+    threads = (
         database.query(ChatThread)
+        .options(load_only(ChatThread.thread_id, ChatThread.user_id, ChatThread.title, ChatThread.updated_at))
         .filter(ChatThread.user_id == currentUser)
         .order_by(ChatThread.updated_at.desc())
         .all()
     )
-    return {"thread": thread}
+    return {"thread": threads}
 
 
 @app.delete("/threads/{thread_id}")

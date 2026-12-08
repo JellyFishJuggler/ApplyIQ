@@ -30,6 +30,7 @@ class ChatThread(Base):
     )
     title = Column(String, default='New Chat', nullable=False)
     updated_at = Column(DateTime, default=datetime.now(timezone.utc), onupdate=datetime.now(timezone.utc))
+    messages = Column(Text, default='[]', nullable=False)
 
 
 class ProcessedEmail(Base):
