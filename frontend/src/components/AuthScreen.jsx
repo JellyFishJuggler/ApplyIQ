@@ -13,6 +13,7 @@ export default function AuthScreen({
   const [signupUsername, setSignupUsername] = useState('');
   const [signupMail, setSignupMail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
+  const [signupPending, setSignupPending] = useState(false);
 
   const showMessage = (text, isSuccess = false) => {
     setNotice({ text, success: isSuccess });
@@ -42,6 +43,8 @@ export default function AuthScreen({
 
   const handleSignup = async (event) => {
     event.preventDefault();
+    if (signupPending) return;
+    setSignupPending(true);
 
     try {
       const { data } = await signup(signupUsername, signupPassword, signupMail);
@@ -52,6 +55,8 @@ export default function AuthScreen({
       }
     } catch {
       showMessage('Server error or connection failed.');
+    } finally {
+      setSignupPending(false);
     }
   };
 
@@ -142,8 +147,8 @@ export default function AuthScreen({
           value={signupPassword}
           onChange={(event) => setSignupPassword(event.target.value)}
         />
-        <button className="submit-btn" type="submit">
-          Create Account
+        <button className="submit-btn" type="submit" disabled={signupPending}>
+          {signupPending ? 'Sending code…' : 'Create Account'}
         </button>
         <button
           className="submit-btn secondary-btn"

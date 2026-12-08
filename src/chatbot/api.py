@@ -11,7 +11,8 @@ from langchain_core.runnables import RunnableConfig
 from chatbot.database import sessionMaker, engine
 import chatbot.model
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from chatbot.model import User, ChatThread, ProcessedEmail
 from chatbot.llm_model import _responseChatBot, getHistory, extract_text
@@ -156,13 +157,36 @@ chatbot.model.Base.metadata.create_all(bind=engine)
 with engine.begin() as migration_connection:
     migration_connection.execute(
         text(
+            "DELETE FROM chat_threads WHERE user_id NOT IN "
+            "(SELECT username FROM users)"
+        )
+    )
+    migration_connection.execute(
+        text(
+            "DO $$ BEGIN "
+            "IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_chat_threads_user') THEN "
+            "ALTER TABLE chat_threads ADD CONSTRAINT fk_chat_threads_user "
+            "FOREIGN KEY (user_id) REFERENCES users(username) ON DELETE CASCADE; "
+            "END IF; END $$"
+        )
+    )
+    migration_connection.execute(
+        text(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_processed_email_user_msg "
             "ON processed_emails (user_id, gmail_msg_id)"
         )
     )
 
 
-def get_current_user(request: Request):
+def get_db():
+    db = sessionMaker()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_current_user(request: Request, database: Session = Depends(get_db)):
     token = request.cookies.get("access_token")
 
     if not token:
@@ -173,6 +197,8 @@ def get_current_user(request: Request):
         username: str = payload.get("sub")
         if username is None:
             raise HTTPException(status_code=401, detail="Invalid authentication credentials")
+        if not database.query(User.id).filter(User.username == username).first():
+            raise HTTPException(status_code=401, detail="User no longer exists")
         return username
     except jwt.PyJWTError:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
@@ -182,14 +208,6 @@ def create_access_token(data: dict):
     to_encode = data.copy()
     encode_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encode_jwt
-
-
-def get_db():
-    db = sessionMaker()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 def send_otp_email(receiver_email: str, otp: str):
@@ -228,7 +246,7 @@ def send_otp_email(receiver_email: str, otp: str):
     message.attach(MIMEText(html, "html"))
 
     try:
-        with smtplib.SMTP(smtp_server, port) as server:
+        with smtplib.SMTP(smtp_server, port, timeout=10) as server:
             server.starttls()
             server.login(sender_email, sender_password)
             server.sendmail(sender_email, receiver_email, message.as_string())
@@ -612,12 +630,27 @@ def signup(credentials: Signup, database: Session = Depends(get_db)):
         ):
             previousOTP = existing_user.otp
             generatedOTP = str(random.randint(1000, 9999))
-            existing_user.otp = generatedOTP
+            changed = database.execute(
+                update(User)
+                .where(
+                    User.id == existing_user.id,
+                    User.is_verified.is_(False),
+                    User.otp == previousOTP,
+                )
+                .values(otp=generatedOTP)
+            ).rowcount
+            if not changed:
+                database.rollback()
+                return {"error": "Signup is already being processed. Please try again."}
             database.commit()
             try:
                 send_otp_email(existing_user.mail, generatedOTP)
             except Exception:
-                existing_user.otp = previousOTP
+                database.execute(
+                    update(User)
+                    .where(User.id == existing_user.id, User.otp == generatedOTP)
+                    .values(otp=previousOTP)
+                )
                 database.commit()
                 raise
             return {"signin": "success"}
@@ -638,7 +671,37 @@ def signup(credentials: Signup, database: Session = Depends(get_db)):
     )
 
     database.add(newUser)
-    database.commit()
+    try:
+        database.commit()
+    except IntegrityError:
+        database.rollback()
+        raced_user = database.query(User).filter(User.username == credentials.username).first()
+        if raced_user:
+            if (
+                not raced_user.is_verified
+                and raced_user.mail == credentials.mail
+                and pwd_hash.verify(credentials.password, raced_user.password)
+            ):
+                generatedOTP = str(random.randint(1000, 9999))
+                changed = database.execute(
+                    update(User)
+                    .where(
+                        User.id == raced_user.id,
+                        User.is_verified.is_(False),
+                        User.otp == raced_user.otp,
+                    )
+                    .values(otp=generatedOTP)
+                ).rowcount
+                if not changed:
+                    database.rollback()
+                    return {"error": "Signup is already being processed. Please try again."}
+                database.commit()
+                send_otp_email(raced_user.mail, generatedOTP)
+                return {"signin": "success"}
+            return {"error": "Username taken"}
+        if database.query(User.id).filter(User.mail == credentials.mail).first():
+            return {"error": "Account exists with this mail."}
+        raise
     try:
         send_otp_email(credentials.mail, generatedOTP)
     except Exception:
@@ -805,7 +868,33 @@ def _deleteEntryLibrary(filename: str , currentUser: str = Depends(get_current_u
 
 @app.get("/history/{thread_id}")
 def _getHistory(thread_id: str, currentuser: str = Depends(get_current_user)) -> dict:
-    return {"history": getHistory(thread_id=thread_id)}
+    history = []
+    for message in getHistory(thread_id=thread_id):
+        content = message["content"]
+        attachment_name = ""
+        if isinstance(content, list):
+            text_blocks = [
+                str(block.get("text", ""))
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "text"
+            ]
+            has_image = any(
+                isinstance(block, dict) and block.get("type") == "image_url"
+                for block in content
+            )
+            content = "\n".join(text_blocks)
+            if has_image:
+                attachment_name = "Image"
+        elif message["role"] == "user" and isinstance(content, str):
+            match = re.match(r"^\[Attached (?:PDF|File): ([^\]]+)\]\n[\s\S]*\n\n([\s\S]*)$", content)
+            if match:
+                attachment_name, content = match.groups()
+        history.append({
+            "role": message["role"],
+            "content": content,
+            "attachmentName": attachment_name,
+        })
+    return {"history": history}
 
 
 @app.post("/threads")

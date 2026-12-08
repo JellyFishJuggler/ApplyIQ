@@ -1,5 +1,5 @@
 from chatbot.database import Base
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, UniqueConstraint, ForeignKey
 from datetime import datetime, timezone
 
 class User(Base):
@@ -22,7 +22,12 @@ class ChatThread(Base):
     __tablename__ = 'chat_threads'
 
     thread_id = Column(String, primary_key=True, index=True)
-    user_id = Column(String, index=True, nullable=False)
+    user_id = Column(
+        String,
+        ForeignKey("users.username", ondelete="CASCADE", name="fk_chat_threads_user"),
+        index=True,
+        nullable=False,
+    )
     title = Column(String, default='New Chat', nullable=False)
     updated_at = Column(DateTime, default=datetime.now(timezone.utc), onupdate=datetime.now(timezone.utc))
 

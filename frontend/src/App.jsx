@@ -44,6 +44,12 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const handleExpiredSession = () => endSession();
+    window.addEventListener('auth:expired', handleExpiredSession);
+    return () => window.removeEventListener('auth:expired', handleExpiredSession);
+  }, []);
+
   const showChat = (name) => {
     setUsername(name);
     setPendingUsername('');

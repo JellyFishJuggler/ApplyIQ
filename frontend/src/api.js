@@ -15,6 +15,11 @@ async function request(path, options = {}) {
     data = { detail: responseBody.replace(/^Error:\s*/, '') };
   }
 
+  if (response.status === 401 && path !== '/logout') {
+    fetch(`${API_URL}/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
+    window.dispatchEvent(new Event('auth:expired'));
+  }
+
   return {
     ok: response.ok,
     status: response.status,

@@ -230,6 +230,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
           id: newMessageId(),
           role: item.role,
           content: normalizeText(item.content),
+          attachmentName: item.attachmentName || '',
         })),
       );
     } catch (error) {
