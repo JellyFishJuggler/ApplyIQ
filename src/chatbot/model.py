@@ -1,4 +1,5 @@
 from chatbot.database import Base
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, UniqueConstraint, ForeignKey
 from datetime import datetime, timezone
 
@@ -30,7 +31,7 @@ class ChatThread(Base):
     )
     title = Column(String, default='New Chat', nullable=False)
     updated_at = Column(DateTime, default=datetime.now(timezone.utc), onupdate=datetime.now(timezone.utc))
-    messages = Column(Text, default='[]', nullable=False)
+    messages = Column(JSONB, nullable=False, default=list)
 
 
 class ProcessedEmail(Base):
