@@ -44,9 +44,7 @@ import logging
 import json
 import time
 
-import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
+import httpx
 
 from io import BytesIO
 from html.parser import HTMLParser
@@ -211,26 +209,14 @@ def create_access_token(data: dict):
 
 
 def send_otp_email(receiver_email: str, otp: str):
+    api_key = os.getenv("BREVO_API_KEY")
     sender_email = os.getenv("SMTP_EMAIL")
-    sender_password = os.getenv("SMTP_PASSWORD")
-    smtp_server = os.getenv("SMTP_SERVER", "smtp.gmail.com")
-    try:
-        port = int(os.getenv("SMTP_PORT", "587"))
-    except ValueError as exc:
-        raise HTTPException(status_code=500, detail="SMTP_PORT must be a number.") from exc
-
-    if not sender_email or not sender_password:
+    if not api_key or not sender_email:
         raise HTTPException(
             status_code=500,
-            detail="SMTP_EMAIL and SMTP_PASSWORD must be configured.",
+            detail="BREVO_API_KEY and SMTP_EMAIL must be configured.",
         )
 
-    message = MIMEMultipart("alternative")
-    message["Subject"] = "Your AI Chat Platform Verification Code"
-    message["From"] = sender_email
-    message["To"] = receiver_email
-
-    text = f"Your verification code is: {otp}"
     html = f"""
     <div style="font-family: Arial, sans-serif; padding: 20px; background-color: #f4f4f4; border-radius: 8px;">
         <h2 style="color: #bb86fc;">Account Verification</h2>
@@ -242,22 +228,41 @@ def send_otp_email(receiver_email: str, otp: str):
     </div>
     """
 
-    message.attach(MIMEText(text, "plain"))
-    message.attach(MIMEText(html, "html"))
-
+    payload = {
+        "sender": {"name": "AI Chat Platform", "email": sender_email},
+        "to": [{"email": receiver_email}],
+        "subject": "Your AI Chat Platform Verification Code",
+        "htmlContent": html,
+        "textContent": f"Your verification code is: {otp}",
+    }
     try:
-        with smtplib.SMTP(smtp_server, port, timeout=10) as server:
-            server.starttls()
-            server.login(sender_email, sender_password)
-            server.sendmail(sender_email, receiver_email, message.as_string())
-        print(f"--- [EMAIL SUCCESS] OTP successfully sent to {receiver_email} ---")
-
-    except (OSError, smtplib.SMTPException) as e:
-        print(f"--- [EMAIL ERROR] Failed to send email: {e} ---")
+        response = httpx.post(
+            "https://api.brevo.com/v3/smtp/email",
+            timeout=10.0,
+            headers={
+                "api-key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            json=payload,
+        )
+    except httpx.RequestError as exc:
+        logger.exception("Brevo API request failed")
         raise HTTPException(
             status_code=500,
-            detail="Failed to send OTP email. Check the SMTP host, port, TLS, and credentials.",
-        ) from e
+            detail=f"Brevo API request failed: {exc}",
+        ) from exc
+
+    if not response.is_success:
+        logger.error(
+            "Brevo API error (%s): %s",
+            response.status_code,
+            response.text,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=f"Brevo API error ({response.status_code}): {response.text}",
+        )
 
 
 class Signup(BaseModel):

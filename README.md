@@ -91,10 +91,8 @@ Copy `.env.example` to `.env` and fill in the values:
 GOOGLE_API_KEY=your-gemini-api-key
 JWT_SECRET_KEY=replace-with-a-long-random-string
 DATABASE_URL=postgresql://user:password@host/db?sslmode=require
-SMTP_EMAIL=you@gmail.com
-SMTP_PASSWORD=your-app-password
-SMTP_SERVER=smtp.gmail.com
-SMTP_PORT=587
+BREVO_API_KEY=your-brevo-api-key
+SMTP_EMAIL=verified-sender@example.com
 ENV=production              # only on HTTPS hosts; omit locally
 
 # Optional: Gmail inbox sync
@@ -106,7 +104,7 @@ GMAIL_REDIRECT_URI=http://127.0.0.1:8000/auth/gmail/callback
 GOOGLE_APPLICATION_CREDENTIALS=credentials/google-sheets-service-account.json
 ```
 
-> `DATABASE_URL` accepts both `postgres://` and `postgresql://` URLs and is normalized to the `psycopg` driver automatically. Neon connection strings work as-is; keep `sslmode=require`. Legacy `GEMINI_API_KEY` values are still accepted as a fallback for `GOOGLE_API_KEY`; `SECRET_KEY` is still accepted as a fallback for `JWT_SECRET_KEY`. `SMTP_SERVER` and `SMTP_PORT` default to `smtp.gmail.com:587`. The Gmail settings also accept `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GMAIL_REDIRECT_URL` as aliases.
+> `DATABASE_URL` accepts both `postgres://` and `postgresql://` URLs and is normalized to the `psycopg` driver automatically. Neon connection strings work as-is; keep `sslmode=require`. Legacy `GEMINI_API_KEY` values are still accepted as a fallback for `GOOGLE_API_KEY`; `SECRET_KEY` is still accepted as a fallback for `JWT_SECRET_KEY`. OTP emails are sent through Brevo's HTTPS API using `BREVO_API_KEY` and a verified `SMTP_EMAIL` sender. The Gmail settings also accept `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GMAIL_REDIRECT_URL` as aliases.
 
 ### Import job applications from Google Sheets
 
@@ -242,7 +240,7 @@ Environment variables to set on the host:
 | `GOOGLE_API_KEY` | Gemini LLM + embeddings |
 | `DATABASE_URL` | Postgres connection string with pgvector enabled |
 | `JWT_SECRET_KEY` | Strong random string for signing auth cookies |
-| `SMTP_EMAIL`, `SMTP_PASSWORD` | OTP email delivery |
+| `BREVO_API_KEY`, `SMTP_EMAIL` | OTP delivery via Brevo HTTPS API (`SMTP_EMAIL` must be a verified sender) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GMAIL_REDIRECT_URI` | Gmail inbox sync (optional) |
 | `ENV` | `production` enables `Secure` auth cookies on HTTPS |
 | `LANGSMITH_TRACING` | Set to `true` to enable automatic LangChain/LangGraph traces |
@@ -283,7 +281,7 @@ Set these under **Settings → Variables and secrets**:
 | `ENV` | Variable | `production` (enables `Secure` cookies on HTTPS) |
 | `GOOGLE_API_KEY` | Secret | Gemini API key |
 | `SECRET_KEY` | Secret | Random signing key (`JWT_SECRET_KEY` also works) |
-| `SMTP_EMAIL`, `SMTP_PASSWORD`, `SMTP_SERVER`, `SMTP_PORT` | Secrets | OTP email settings |
+| `BREVO_API_KEY`, `SMTP_EMAIL` | Secrets | Brevo HTTPS API OTP settings; `SMTP_EMAIL` must be a verified sender |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GMAIL_REDIRECT_URI` | Secrets | Gmail inbox sync (optional) |
 
 Run `CREATE EXTENSION IF NOT EXISTS vector;` once in the Neon SQL editor before the first deploy. Because state lives in Neon, accounts, chats, and uploaded documents survive Space restarts.
