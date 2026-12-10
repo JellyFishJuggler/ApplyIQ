@@ -796,7 +796,7 @@ async def chat(
         if filename:
             attachment_name = "Image" if mime_byte and mime_byte.startswith("image/") else filename
 
-        thread_messages = list(thread.messages or []) + [{"role": "user", "content": display_text, "attachmentName": attachment_name}, {"role": "assistant", "content": response, "attachmentName": ""}]
+        thread.messages = list(thread.messages or []) + [{"role": "user", "content": display_text, "attachmentName": attachment_name}, {"role": "assistant", "content": response, "attachmentName": ""}]
     database.commit()
 
     return {
