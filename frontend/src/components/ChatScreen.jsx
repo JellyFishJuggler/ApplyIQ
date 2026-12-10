@@ -228,7 +228,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
       setMessages(
         history.map((item) => ({
           id: newMessageId(),
-          role: item.role,
+          role: item.role === 'assistant' ? 'ai' : item.role,
           content: normalizeText(item.content),
           attachmentName: item.attachmentName || '',
         })),
@@ -599,7 +599,8 @@ export default function ChatScreen({ username, onSessionEnd }) {
                   key={message.id}
                   message={message}
                   continuedAssistant={
-                    message.role === 'ai' && hasVisibleAssistantInCurrentTurn(messages, index)
+                    isAssistantRole(message.role) &&
+                    hasVisibleAssistantInCurrentTurn(messages, index)
                   }
                   onResend={(content) => sendChat(content, false)}
                   onRetry={handleRetry}
@@ -739,11 +740,18 @@ function hasVisibleAssistantInCurrentTurn(messages, index) {
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const previous = messages[cursor];
     if (previous.role === 'user' || previous.role === 'error') return false;
-    if (previous.role === 'ai' && (previous.typing || normalizeText(previous.content).trim())) {
+    if (
+      isAssistantRole(previous.role) &&
+      (previous.typing || normalizeText(previous.content).trim())
+    ) {
       return true;
     }
   }
   return false;
+}
+
+function isAssistantRole(role) {
+  return role === 'assistant' || role === 'ai';
 }
 
 function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
@@ -767,7 +775,7 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
     );
   }
 
-  if (message.role === 'ai') {
+  if (isAssistantRole(message.role)) {
     if (!message.typing && !normalizeText(message.content).trim()) return null;
 
     if (message.typing) {
@@ -782,16 +790,20 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
     );
   }
 
-  return (
-    <div className="chat-msg error">
-      {message.content}
-      {message.retryText && (
-        <button type="button" className="retry-btn" onClick={() => onRetry(message)}>
-          ↻ Retry
-        </button>
-      )}
-    </div>
-  );
+  if (message.role === 'error') {
+    return (
+      <div className="chat-msg error">
+        {message.content}
+        {message.retryText && (
+          <button type="button" className="retry-btn" onClick={() => onRetry(message)}>
+            ↻ Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return null;
 }
 
 function GoogleIcon() {
