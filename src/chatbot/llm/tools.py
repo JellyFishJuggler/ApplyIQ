@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 from typing import Annotated, Literal, Optional
 
@@ -5,6 +6,10 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from sqlalchemy import Column, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, load_only
+
+import os
+import uuid
 
 from chatbot.database import Base, engine, sessionMaker
 from src.chatbot.date_utils import normalize_tracker_date
@@ -17,6 +22,13 @@ from src.chatbot.job_application_merge import (
 from src.chatbot.llm.rag import retrieve_context
 from src.chatbot.memory import get_memory, delete_user_memories, add_memory
 
+import pandas as py
+import numpy as np
+import matplotlib.pylab as mp
+import seaborn as sns
+
+CHARTS_DIR = "generated_charts"
+os.makedirs(CHARTS_DIR, exist_ok=True)
 
 class JobApplication(Base):
     __tablename__ = "job_applications"
@@ -202,6 +214,105 @@ def _compute_next_action(status: str, date_applied: Optional[str]) -> str:
             pass
     return "Wait for response"
 
+@tool
+def plotly(config: RunnableConfig, charts: Literal['bar', 'donut', 'pie', 'line', 'horizontal', 'area'] = 'bar', group_by: Literal['status', 'company', 'date_applied', 'source', 'role_track'] = 'status', role_filter: Literal['AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', 'Other'] = '', status_filter: Literal['Applied', 'Viewed', 'Replied', 'Assessment', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Withdrawn', 'To Be Sent', 'In Progress'] = '', source_filter: Literal['LinkedIn', 'Cold Email', 'Indeed', 'Company Website', 'Wellfound', 'Naukri', 'Referral', 'Other'] = '', date_from: str = '', date_to: str = '') -> tuple[str, Optional[str]]:
+    """Call this function when user prompts to generate plots to visualize the existing data and update the charts based on the filter user provides.
+    
+    Based on filter pick the right suitable format of chart and call it's function.
+    Following are the charts available in the tool: bar, donut, pie, line, scatter, horizontal, area and regression plot.
+
+    If user provides a generic prompt to visualize the database then use bar chart as default.
+    
+    For columns by default consider : status, company, date_applied, source.
+    Do NOT include markdown image syntax ![...](...) in your text response—the frontend renders chart_url automatically.
+    """
+    user_id = config['configurable']['user_id'].strip()
+
+    with sessionMaker() as db:
+        query = db.query(JobApplication).filter(JobApplication.user_id == user_id)
+
+        if role_filter:
+            query = query.filter(JobApplication.role_track == role_filter)
+        if status_filter:
+            query = query.filter(JobApplication.status == status_filter)
+        if source_filter:
+            query = query.filter(JobApplication.source == source_filter)
+        if date_from:
+            normalized_date_from = normalize_tracker_date(date_from)
+            if normalized_date_from:
+                query = query.filter(JobApplication.date_applied >= normalized_date_from)
+        if date_to:
+            normalized_date_to = normalize_tracker_date(date_to)
+            if normalized_date_to:
+                query = query.filter(JobApplication.date_applied <= normalized_date_to)
+        rows = query.all()
+
+    if not rows:
+        return "No matching job applications found in the tracker for the given filters."
+
+    df = py.DataFrame([{
+        "company": row.company or 'Unknown',
+        "role": getattr(row, 'role', 'General') or 'General',
+        "status": row.status or 'Applied',
+        "source": row.source or 'Other',
+        "date_applied": str(row.date_applied) if row.date_applied else 'Unknown',
+    } for row in rows])
+
+    if group_by not in df.columns:
+        group_by = "company" if status_filter else "status"
+
+
+    counts = df[group_by].value_counts().reset_index()
+    counts.columns = [group_by, "count"]
+    if group_by == "date_applied":
+        counts = counts.sort_values("date_applied")
+    mp.style.use("dark_background")
+    fig, ax = mp.subplots(figsize=(8, 4.5), dpi=140)
+    fig.patch.set_facecolor("#18181b")
+    ax.set_facecolor("#18181b")
+
+    palette = sns.color_palette("viridis", len(counts))
+    title = f"Applications by {group_by.replace('_', ' ').title()}"
+    if role_filter:
+        title += f" ({role_filter})"
+
+    if charts in ("pie", "donut"):
+        wedgeprops = {"width": 0.45, "edgecolor": "#18181b"} if charts == "donut" else {"edgecolor": "#18181b"}
+        ax.pie(
+            counts["count"],
+            labels=counts[group_by],
+            autopct="%1.1f%%",
+            colors=palette,
+            wedgeprops=wedgeprops,
+            textprops={"color": "#e4e4e7"},
+        )
+    elif charts == "horizontal":
+        sns.barplot(data=counts, x="count", y=group_by, hue=group_by, palette=palette, legend=False, ax=ax)
+    elif charts == "line":
+        sns.lineplot(data=counts, x=group_by, y="count", marker="o", color="#a78bfa", linewidth=2.2, ax=ax)
+        mp.xticks(rotation=30, ha="right")
+    elif charts == "area":
+        ax.fill_between(range(len(counts)), counts["count"], color="#8b5cf6", alpha=0.35)
+        ax.plot(range(len(counts)), counts["count"], marker="o", color="#a78bfa", linewidth=2)
+        ax.set_xticks(range(len(counts)))
+        ax.set_xticklabels(counts[group_by], rotation=30, ha="right")
+    else:  # default bar
+        sns.barplot(data=counts, x=group_by, y="count", hue=group_by, palette=palette, legend=False, ax=ax)
+        mp.xticks(rotation=25, ha="right")
+
+    ax.set_title(title, fontsize=13, fontweight="bold", color="#f4f4f5", pad=12)
+    sns.despine(ax=ax)
+    mp.tight_layout()
+
+    chart_id = f"{uuid.uuid4().hex}.png"
+    filepath = os.path.join(CHARTS_DIR, chart_id)
+    mp.savefig(filepath, bbox_inches="tight")
+    mp.close(fig)  # Memory leak prevent karne ke liye mandatory!
+
+    return json.dumps({
+        "chart_url": f"/charts/{chart_id}",
+        "summary": counts.to_dict(orient="records"),
+    })
 
 @tool
 def search_career_documents(

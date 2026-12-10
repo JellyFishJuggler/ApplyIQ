@@ -105,6 +105,19 @@ export function getLibrary() {
   return request('/library');
 }
 
+export function getChartImageUrl(path) {
+  return `${API_URL}${path}`;
+}
+
+export function uploadLibraryFile(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  return request('/library/upload', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
 export function deleteLibraryFile(filename) {
   return request(`/library/${encodeURIComponent(filename)}`, { method: 'DELETE' });
 }

@@ -16,6 +16,7 @@ const apiRoutes = [
   '/threads',
   '/user',
   '/health',
+  '/charts',
   '/auth/gmail',
   '/gmail',
   '/library',

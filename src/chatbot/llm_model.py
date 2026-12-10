@@ -1,7 +1,7 @@
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg_pool import ConnectionPool
 
-from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
+from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage
 from langchain.agents import create_agent
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
@@ -16,19 +16,20 @@ from typing import Optional
 from chatbot.memory import delete_user_memories
 from chatbot.memory import delete_user_memories
 from src.chatbot.llm.rag import retrieve_context
-from src.chatbot.llm.tools import search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool
+from src.chatbot.llm.tools import plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool
 from src.chatbot.memory import get_memory, delete_user_memories, add_memory
 from fastapi import HTTPException
 from pypdf import PdfReader
 from io import BytesIO
 import base64
+import json
 import os
 
 load_dotenv()
 
 DB_URL = os.getenv("DATABASE_URL")
 
-tools = [search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool]
+tools = [plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool]
 
 gemini_llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
 gemini_llm = gemini_llm.bind_tools(tools)
@@ -152,7 +153,28 @@ def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_u
 
     response = chatGraph.invoke({"messages": [HumanMessage(content=message_content)]}, config=config)
     content_response = response["messages"][-1].content
-    return extract_text(content_response)
+
+    chart_url = None
+    messages = response["messages"]
+    latest_user_message = max(
+        (index for index, chat_message in enumerate(messages) if isinstance(chat_message, HumanMessage)),
+        default=-1,
+    )
+    for chat_message in messages[latest_user_message + 1:]:
+        if not isinstance(chat_message, ToolMessage) or not isinstance(chat_message.content, str):
+            continue
+        try:
+            tool_result = json.loads(chat_message.content)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(tool_result, dict) and isinstance(tool_result.get("chart_url"), str):
+            chart_url = tool_result["chart_url"]
+
+    if isinstance(content_response, dict) and "chart_url" in content_response:
+        chart_url = content_response["chart_url"] or chart_url
+        content_response = content_response.get("text", "")
+
+    return extract_text(content_response), chart_url
 
 def delete_user_checkpoints(thread_ids: list[str]):
     if not thread_ids:

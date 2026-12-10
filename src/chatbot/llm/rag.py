@@ -4,8 +4,11 @@ from sqlalchemy import Column, String, Text
 
 from chatbot.database import Base, engine, sessionMaker
 
+import time
+
 gemini_embeddings = GoogleGenerativeAIEmbeddings(
     model="models/gemini-embedding-001",
+    batch_size=50,
     output_dimensionality=768,
 )
 
@@ -24,7 +27,7 @@ class DocumentChunk(Base):
 Base.metadata.create_all(bind=engine)
 
 
-def chunk_text(text: str, chunk_size: int = 50, overlap: int = 10) -> list[str]:
+def chunk_text(text: str, chunk_size: int = 1200, overlap: int = 120) -> list[str]:
     """Split text into overlapping word windows for document ingestion."""
     words = text.split()
     context = []
@@ -39,7 +42,15 @@ def ingest_text(text: str, user_id: str, filename: str):
     if not chunks:
         return
 
-    vectors = gemini_embeddings.embed_documents(chunks)
+    # vectors = gemini_embeddings.embed_documents(chunks)
+    vectors = []
+    batch_size = 80
+
+    for i in range(0, len(chunks), batch_size):
+        if i > 0:
+            time.sleep(62)
+        vectors.extend(gemini_embeddings.embed_documents(chunks[i: i + batch_size]))
+
     clean_user = str(user_id).strip()
 
     with sessionMaker() as db:

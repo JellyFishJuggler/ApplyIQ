@@ -9,9 +9,11 @@ import {
   getSession,
   getHistory,
   getThreads,
+  getChartImageUrl,
   logout,
   sendChat as sendChatRequest,
   syncGmail,
+  uploadLibraryFile,
 } from '../api.js';
 import { normalizeText, renderMarkdown } from '../utils/markdown.js';
 
@@ -39,6 +41,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const [activeView, setActiveView] = useState('chat');
   const [libraryItems, setLibraryItems] = useState([]);
   const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryUploading, setLibraryUploading] = useState(false);
   const [libraryNotice, setLibraryNotice] = useState({ text: '', error: false });
   const [selectedLibraryFile, setSelectedLibraryFile] = useState('');
   const [deletingLibraryFile, setDeletingLibraryFile] = useState('');
@@ -46,6 +49,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const chatBoxRef = useRef(null);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
+  const libraryFileInputRef = useRef(null);
   const startedRef = useRef(false);
   const historyRequestRef = useRef(0);
 
@@ -138,9 +142,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
     }
   }
 
-  async function loadLibrary() {
+  async function loadLibrary({ clearNotice = true } = {}) {
     setLibraryLoading(true);
-    setLibraryNotice({ text: '', error: false });
+    if (clearNotice) setLibraryNotice({ text: '', error: false });
     try {
       const { ok, data } = await getLibrary();
       if (!ok) {
@@ -173,6 +177,35 @@ export default function ChatScreen({ username, onSessionEnd }) {
       setLibraryNotice({ text: 'Failed to reach server.', error: true });
     } finally {
       setLibraryLoading(false);
+    }
+  }
+
+  async function handleLibraryFileChange(event) {
+    const selectedFile = event.target.files?.[0];
+    event.target.value = '';
+    if (!selectedFile) return;
+
+    setLibraryUploading(true);
+    setLibraryNotice({ text: '', error: false });
+    try {
+      const { ok, data } = await uploadLibraryFile(selectedFile);
+      if (!ok) {
+        setLibraryNotice({
+          text: typeof data.detail === 'string' ? data.detail : 'Could not upload file.',
+          error: true,
+        });
+        return;
+      }
+
+      setLibraryNotice({
+        text: data.message || `${selectedFile.name} uploaded successfully.`,
+        error: false,
+      });
+      await loadLibrary({ clearNotice: false });
+    } catch {
+      setLibraryNotice({ text: 'Failed to reach server.', error: true });
+    } finally {
+      setLibraryUploading(false);
     }
   }
 
@@ -226,12 +259,18 @@ export default function ChatScreen({ username, onSessionEnd }) {
 
       const history = data.history || [];
       setMessages(
-        history.map((item) => ({
-          id: newMessageId(),
-          role: item.role === 'assistant' ? 'ai' : item.role,
-          content: normalizeText(item.content),
-          attachmentName: item.attachmentName || '',
-        })),
+        history.map((item) => {
+          const role = item.role === 'assistant' ? 'ai' : item.role;
+          const assistantMessage = isAssistantRole(role)
+            ? normalizeAssistantMessage(item.content, item.chartUrl || item.chart_url)
+            : { content: normalizeText(item.content), chartUrl: '' };
+          return {
+            id: newMessageId(),
+            role,
+            ...assistantMessage,
+            attachmentName: item.attachmentName || '',
+          };
+        }),
       );
     } catch (error) {
       if (requestId === historyRequestRef.current) {
@@ -321,7 +360,10 @@ export default function ChatScreen({ username, onSessionEnd }) {
       setMessages((previous) => previous.filter((item) => item.id !== typingId));
 
       if (ok) {
-        addMessage({ role: 'ai', content: normalizeText(data.AIMessage) });
+        addMessage({
+          role: 'ai',
+          ...normalizeAssistantMessage(data.AIMessage, data.chart_url),
+        });
       } else {
         const detail = typeof data.detail === 'string' ? data.detail : '';
         const errorMessage =
@@ -673,9 +715,25 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     Your uploaded documents. Select a file to remove it from the knowledge base.
                   </div>
                 </div>
-                <button className="library-refresh-btn" onClick={loadLibrary} disabled={libraryLoading}>
-                  {libraryLoading ? 'Loading…' : 'Refresh'}
-                </button>
+                <div className="library-header-buttons">
+                  <input
+                    ref={libraryFileInputRef}
+                    type="file"
+                    accept=".txt,.pdf,text/plain,application/pdf"
+                    className="hidden"
+                    onChange={handleLibraryFileChange}
+                  />
+                  <button
+                    className="library-upload-btn"
+                    onClick={() => libraryFileInputRef.current?.click()}
+                    disabled={libraryUploading}
+                  >
+                    {libraryUploading ? 'Uploading…' : 'Upload file'}
+                  </button>
+                  <button className="library-refresh-btn" onClick={loadLibrary} disabled={libraryLoading}>
+                    {libraryLoading ? 'Loading…' : 'Refresh'}
+                  </button>
+                </div>
               </div>
 
               {libraryNotice.text && (
@@ -754,6 +812,16 @@ function isAssistantRole(role) {
   return role === 'assistant' || role === 'ai';
 }
 
+function normalizeAssistantMessage(content, chartUrl = '') {
+  const isResponseTuple = Array.isArray(content) && content.length === 2;
+  return {
+    content: normalizeText(isResponseTuple ? content[0] : content),
+    chartUrl:
+      chartUrl ||
+      (isResponseTuple && typeof content[1] === 'string' ? content[1] : ''),
+  };
+}
+
 function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
   if (message.role === 'user') {
     return (
@@ -785,8 +853,16 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
     return (
       <div
         className={`chat-msg ai${continuedAssistant ? ' continuation' : ''}`}
-        dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
-      />
+      >
+        <div dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }} />
+        {message.chartUrl && (
+          <img
+            className="chat-chart"
+            src={getChartImageUrl(message.chartUrl)}
+            alt="Generated chart"
+          />
+        )}
+      </div>
     );
   }
 
