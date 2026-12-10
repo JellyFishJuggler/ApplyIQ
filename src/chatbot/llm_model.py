@@ -41,12 +41,20 @@ llm = gemini_llm.with_fallbacks([ollama_llm])
 
 connection = ConnectionPool(
     conninfo=DB_URL,
+    min_size=1,
     max_size=10,
+    max_idle=240,
+    check=ConnectionPool.check_connection,
     kwargs={
-        "autocommit":True,
-        "prepare_threshold":0
-    }
+        "autocommit": True,
+        "prepare_threshold": 0,
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 5,
+    },
 )
+
 model = create_agent(llm)
 memory = PostgresSaver(connection)
 memory.setup()
