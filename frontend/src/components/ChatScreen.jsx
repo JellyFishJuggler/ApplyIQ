@@ -3,6 +3,7 @@ import {
   createThread as createThreadRequest,
   connectGmail,
   deleteUser,
+  deleteChartFile,
   deleteLibraryFile,
   deleteThread as deleteThreadRequest,
   getLibrary,
@@ -844,7 +845,7 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
   }
 
   if (isAssistantRole(message.role)) {
-    if (!message.typing && !normalizeText(message.content).trim()) return null;
+    if (!message.typing && !normalizeText(message.content).trim() && !message.chartUrl) return null;
 
     if (message.typing) {
       return <div className={`chat-msg ai typing${continuedAssistant ? ' continuation' : ''}`}>{message.content}</div>;
@@ -856,11 +857,7 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
       >
         <div dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }} />
         {message.chartUrl && (
-          <img
-            className="chat-chart"
-            src={getChartImageUrl(message.chartUrl)}
-            alt="Generated chart"
-          />
+          <GeneratedChart chartUrl={message.chartUrl} />
         )}
       </div>
     );
@@ -880,6 +877,45 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
   }
 
   return null;
+}
+
+function GeneratedChart({ chartUrl }) {
+  const cleanupAttemptedRef = useRef(false);
+  const [chartError, setChartError] = useState('');
+  const [cleanupError, setCleanupError] = useState('');
+
+  async function handleChartLoaded() {
+    if (cleanupAttemptedRef.current) return;
+    cleanupAttemptedRef.current = true;
+
+    try {
+      const { ok, status, data } = await deleteChartFile(chartUrl);
+      if (!ok && status !== 404) {
+        setCleanupError(
+          typeof data.detail === 'string'
+            ? data.detail
+            : 'Could not remove the temporary chart from the server.',
+        );
+      }
+    } catch {
+      setCleanupError('Chart displayed, but could not remove its temporary server file.');
+    }
+  }
+
+  return (
+    <div>
+      <img
+        className="chat-chart"
+        src={getChartImageUrl(chartUrl)}
+        alt="Generated chart"
+        onLoad={handleChartLoaded}
+        onError={() => setChartError('This chart is no longer available. Ask me to generate it again.')}
+      />
+      {(chartError || cleanupError) && (
+        <div className="chat-chart-notice">{chartError || cleanupError}</div>
+      )}
+    </div>
+  );
 }
 
 function GoogleIcon() {

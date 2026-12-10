@@ -109,6 +109,11 @@ export function getChartImageUrl(path) {
   return `${API_URL}${path}`;
 }
 
+export function deleteChartFile(chartUrl) {
+  const filename = chartUrl.split('/').pop() || '';
+  return request(`/charts/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+}
+
 export function uploadLibraryFile(file) {
   const formData = new FormData();
   formData.append('file', file);

@@ -21,7 +21,7 @@ from src.chatbot.llm.rag import ingest_text
 
 from chatbot.llm_model import delete_user_checkpoints as chat_db
 from chatbot.llm.tools import delete_user_jobs as tool_db
-from chatbot.llm.tools import upsert_job_application
+from chatbot.llm.tools import CHARTS_DIR, upsert_job_application
 from chatbot.llm.tools import JobApplication
 from chatbot.job_application_merge import companies_match, normalize_company_name
 from chatbot.llm.rag import delete_user_docs as rag_db
@@ -572,16 +572,33 @@ def serve_ui():
 def health():
     return {"api_status": "live"}
 
-os.makedirs("generated_charts", exist_ok=True)
-app.mount("/charts", StaticFiles(directory="generated_charts"), name="charts")
-
 @app.post('/charts')
 def serve_chart(chart_filename: str = Form(...)):
     """Do NOT include markdown image syntax ![...](...) in your text response—the frontend renders chart_url automatically."""
-    chart_path = Path("generated_charts") / chart_filename
+    chart_path = _chart_path(chart_filename)
     if not chart_path.is_file():
         raise HTTPException(status_code=404, detail="Chart not found")
     return FileResponse(chart_path, media_type="image/png")
+
+
+@app.delete("/charts/{chart_filename}")
+def delete_chart(chart_filename: str, currentUser: str = Depends(get_current_user)):
+    chart_path = _chart_path(chart_filename)
+    try:
+        chart_path.unlink()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Chart not found") from exc
+    return {"message": "Chart deleted."}
+
+
+def _chart_path(chart_filename: str) -> Path:
+    if not re.fullmatch(r"[a-f0-9]{32}\.png", chart_filename):
+        raise HTTPException(status_code=404, detail="Chart not found")
+    return CHARTS_DIR / chart_filename
+
+
+CHARTS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/charts", StaticFiles(directory=str(CHARTS_DIR)), name="charts")
 
 @app.get("/me")
 def current_session(currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):

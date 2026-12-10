@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, load_only
 
 import os
 import uuid
+from pathlib import Path
 
 from chatbot.database import Base, engine, sessionMaker
 from src.chatbot.date_utils import normalize_tracker_date
@@ -27,8 +28,8 @@ import numpy as np
 import matplotlib.pylab as mp
 import seaborn as sns
 
-CHARTS_DIR = "generated_charts"
-os.makedirs(CHARTS_DIR, exist_ok=True)
+CHARTS_DIR = Path(__file__).resolve().parents[3] / "generated_charts"
+CHARTS_DIR.mkdir(parents=True, exist_ok=True)
 
 class JobApplication(Base):
     __tablename__ = "job_applications"
@@ -305,7 +306,7 @@ def plotly(config: RunnableConfig, charts: Literal['bar', 'donut', 'pie', 'line'
     mp.tight_layout()
 
     chart_id = f"{uuid.uuid4().hex}.png"
-    filepath = os.path.join(CHARTS_DIR, chart_id)
+    filepath = CHARTS_DIR / chart_id
     mp.savefig(filepath, bbox_inches="tight")
     mp.close(fig)  # Memory leak prevent karne ke liye mandatory!
 
