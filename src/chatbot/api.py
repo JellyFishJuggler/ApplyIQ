@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Depends, HTTPException, Response, Request, UploadFile, File, Form
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +15,7 @@ from sqlalchemy import text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from chatbot.model import User, ChatThread, ProcessedEmail
-from chatbot.llm_model import _responseChatBot, getHistory, extract_text
+from chatbot.llm_model import _responseChatBot, _streamResponseChatBot, getHistory, extract_text
 from src.chatbot.memory import extract_and_save_memory
 from src.chatbot.llm.rag import ingest_text
 
@@ -834,6 +834,103 @@ async def chat(
         "filename": filename,
         "mime_type": mime_byte,
     }
+
+
+@app.post("/chat/stream")
+async def chat_stream(
+    message: str = Form(""),
+    thread_id: str = Form(...),
+    file: Optional[UploadFile] = File(None),
+    currentUser: str = Depends(get_current_user),
+    database: Session = Depends(get_db),
+):
+    display_text = (message or "").strip()
+    file_byte = await file.read() if file else None
+    mime_byte = file.content_type if file else None
+    filename = file.filename if file else None
+
+    if not display_text and filename:
+        display_text = f"[Attached: {filename}]"
+    if not display_text and not file_byte:
+        raise HTTPException(status_code=400, detail="No message or file provided.")
+
+    async def stream_events():
+        sources = []
+        try:
+            async for event in _streamResponseChatBot(
+                human_message=display_text,
+                user_id=currentUser,
+                thread_id=thread_id,
+                file_byte=file_byte,
+                mime_byte=mime_byte,
+                filename=filename,
+            ):
+                if event["type"] == "tool_end":
+                    known_urls = {source["url"] for source in sources}
+                    sources.extend(
+                        source
+                        for source in event["sources"]
+                        if source["url"] not in known_urls
+                    )
+                if event["type"] == "complete":
+                    response_text = event["AIMessage"]
+                    event["sources"] = sources
+                    thread = (
+                        database.query(ChatThread)
+                        .filter(
+                            ChatThread.thread_id == thread_id,
+                            ChatThread.user_id == currentUser,
+                        )
+                        .first()
+                    )
+                    if thread:
+                        if thread.title == "New Chat":
+                            thread.title = display_text[:40]
+                        thread.updated_at = datetime.now(timezone.utc)
+
+                        attachment_name = ""
+                        if filename:
+                            attachment_name = (
+                                "Image"
+                                if mime_byte and mime_byte.startswith("image/")
+                                else filename
+                            )
+                        thread.messages = list(thread.messages or []) + [
+                            {
+                                "role": "user",
+                                "content": display_text,
+                                "attachmentName": attachment_name,
+                            },
+                            {
+                                "role": "assistant",
+                                "content": response_text,
+                                "attachmentName": "",
+                                "chartUrl": event["chart_url"] or "",
+                                "sources": sources,
+                            },
+                        ]
+                    database.commit()
+                    event.update(
+                        {
+                            "username": currentUser,
+                            "thread_id": thread_id,
+                            "HumanMessage": display_text,
+                            "filename": filename,
+                            "mime_type": mime_byte,
+                        }
+                    )
+                yield f"data: {json.dumps(event)}\n\n"
+        except Exception:
+            database.rollback()
+            logger.exception("Streaming chat request failed")
+            yield f"data: {json.dumps({'type': 'error', 'detail': 'Failed to generate response.'})}\n\n"
+
+    return StreamingResponse(
+        stream_events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
 
 # def chat(credentials: Chat, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
 #     userInput = credentials.message

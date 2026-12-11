@@ -13,23 +13,29 @@ from dotenv import load_dotenv
 from typing_extensions import TypedDict, Annotated
 from typing import Optional
 
-from chatbot.memory import delete_user_memories
-from chatbot.memory import delete_user_memories
 from src.chatbot.llm.rag import retrieve_context
-from src.chatbot.llm.tools import plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool
+from src.chatbot.llm.tools import plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool, tavily_web_search
 from src.chatbot.memory import get_memory, delete_user_memories, add_memory
 from fastapi import HTTPException
 from pypdf import PdfReader
 from io import BytesIO
+import asyncio
 import base64
 import json
 import os
+import re
+import threading
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from langchain_core.callbacks import BaseCallbackHandler
 
 load_dotenv()
 
 DB_URL = os.getenv("DATABASE_URL")
 
-tools = [plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool]
+tools = [plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool, tavily_web_search]
 
 gemini_llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
 gemini_llm = gemini_llm.bind_tools(tools)
@@ -121,49 +127,47 @@ def extract_text(content) -> str:
     return str(content)
 
 
-def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', file_byte: Optional[bytes] = None, mime_byte: Optional[str] = None, filename: Optional[str] = None, chatGraph: StateGraph = graph):
-
-    config = {
-        "configurable": {"thread_id": thread_id, "user_id": user_id},
-        "metadata": {"thread_id": thread_id},
-    }
-
+def _build_message_content(
+    human_message: str,
+    file_byte: Optional[bytes],
+    mime_byte: Optional[str],
+    filename: Optional[str],
+):
     mime = (mime_byte or "").lower()
-    
+
     match mime:
-         case "":
-             message_content = _humanMessage
+        case "":
+            return human_message
 
-         case "image/png" | "image/jpeg" | "image/webp":
-             b64_image = base64.b64encode(file_byte).decode("utf-8")
-             prompt = _humanMessage.strip() or "Analyze this image and help me with it."
-             message_content = [
-                 {"type": "text", "text": prompt},
-                 {
-                     "type": "image_url",
-                     "image_url": {"url": f"data:{mime};base64,{b64_image}"},
-                 },
-             ]
+        case "image/png" | "image/jpeg" | "image/webp":
+            b64_image = base64.b64encode(file_byte).decode("utf-8")
+            prompt = human_message.strip() or "Analyze this image and help me with it."
+            return [
+                {"type": "text", "text": prompt},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime};base64,{b64_image}"},
+                },
+            ]
 
-         case "application/pdf":
-             reader = PdfReader(BytesIO(file_byte))
-             extracted_text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
-             prompt = _humanMessage.strip() or "Summarize and analyze this attached PDF."
-             message_content = f"[Attached PDF: {filename}]\n{extracted_text}\n\n{prompt}"
+        case "application/pdf":
+            reader = PdfReader(BytesIO(file_byte))
+            extracted_text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+            prompt = human_message.strip() or "Summarize and analyze this attached PDF."
+            return f"[Attached PDF: {filename}]\n{extracted_text}\n\n{prompt}"
 
-         case "text/plain" | "text/markdown":
-             extracted_text = file_byte.decode("utf-8", errors="replace").strip()
-             prompt = _humanMessage.strip() or "Summarize and analyze this attached file."
-             message_content = f"[Attached File: {filename}]\n{extracted_text}\n\n{prompt}"
+        case "text/plain" | "text/markdown":
+            extracted_text = file_byte.decode("utf-8", errors="replace").strip()
+            prompt = human_message.strip() or "Summarize and analyze this attached file."
+            return f"[Attached File: {filename}]\n{extracted_text}\n\n{prompt}"
 
-         case _:
-             raise HTTPException(status_code=400, detail=f"Unsupported file type: {mime}")
+        case _:
+            raise HTTPException(status_code=400, detail=f"Unsupported file type: {mime}")
 
-    response = chatGraph.invoke({"messages": [HumanMessage(content=message_content)]}, config=config)
-    content_response = response["messages"][-1].content
 
+def _response_details(messages):
+    content_response = messages[-1].content
     chart_url = None
-    messages = response["messages"]
     latest_user_message = max(
         (index for index, chat_message in enumerate(messages) if isinstance(chat_message, HumanMessage)),
         default=-1,
@@ -183,6 +187,146 @@ def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_u
         content_response = content_response.get("text", "")
 
     return extract_text(content_response), chart_url
+
+
+def _extract_web_sources(output):
+    if hasattr(output, "content"):
+        output = output.content
+    if isinstance(output, list):
+        output = "\n".join(
+            item.get("text", "") if isinstance(item, dict) else str(item)
+            for item in output
+        )
+    if not isinstance(output, str):
+        return []
+
+    sources = []
+    seen_urls = set()
+    for title, url in re.findall(r"-\s*(.*?)\s+\((https?://[^)\s]+)\)", output):
+        parsed_url = urlsplit(url)
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        sources.append({"title": title.strip(), "url": url})
+    return sources
+
+
+class _WebSearchEventHandler(BaseCallbackHandler):
+    def __init__(self, loop, event_queue):
+        self.loop = loop
+        self.event_queue = event_queue
+        self._active_searches: set[UUID] = set()
+        self._lock = threading.Lock()
+
+    def _emit(self, event):
+        self.loop.call_soon_threadsafe(self.event_queue.put_nowait, event)
+
+    def on_tool_start(
+        self,
+        serialized: dict[str, Any],
+        input_str: str,
+        *,
+        run_id: UUID,
+        inputs: Optional[dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> None:
+        tool_name = serialized.get("name") or serialized.get("kwargs", {}).get("name")
+        if tool_name != "tavily_web_search":
+            return
+
+        with self._lock:
+            self._active_searches.add(run_id)
+        tool_input = inputs or {}
+        if not tool_input:
+            try:
+                tool_input = json.loads(input_str)
+            except json.JSONDecodeError:
+                tool_input = {}
+        query = tool_input.get("query", "") if isinstance(tool_input, dict) else str(tool_input)
+        self._emit({"type": "tool_start", "query": query})
+
+    def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
+        with self._lock:
+            is_web_search = run_id in self._active_searches
+            self._active_searches.discard(run_id)
+        if is_web_search:
+            self._emit({"type": "tool_end", "sources": _extract_web_sources(output)})
+
+
+def _invoke_chat_graph(
+    human_message: str,
+    user_id: str,
+    thread_id: str,
+    file_byte: Optional[bytes],
+    mime_byte: Optional[str],
+    filename: Optional[str],
+    chatGraph,
+    callbacks: Optional[list[BaseCallbackHandler]] = None,
+):
+    config = {
+        "configurable": {"thread_id": thread_id, "user_id": user_id},
+        "metadata": {"thread_id": thread_id},
+    }
+    if callbacks:
+        config["callbacks"] = callbacks
+    message_content = _build_message_content(human_message, file_byte, mime_byte, filename)
+    return chatGraph.invoke({"messages": [HumanMessage(content=message_content)]}, config=config)
+
+
+def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', file_byte: Optional[bytes] = None, mime_byte: Optional[str] = None, filename: Optional[str] = None, chatGraph: StateGraph = graph):
+    response = _invoke_chat_graph(
+        _humanMessage,
+        user_id,
+        thread_id,
+        file_byte,
+        mime_byte,
+        filename,
+        chatGraph,
+    )
+    return _response_details(response["messages"])
+
+
+async def _streamResponseChatBot(
+    human_message: str,
+    user_id: str,
+    thread_id: str,
+    file_byte: Optional[bytes] = None,
+    mime_byte: Optional[str] = None,
+    filename: Optional[str] = None,
+    chatGraph=graph,
+):
+    loop = asyncio.get_running_loop()
+    event_queue = asyncio.Queue()
+    callback_handler = _WebSearchEventHandler(loop, event_queue)
+
+    def invoke_graph():
+        try:
+            return _invoke_chat_graph(
+                human_message,
+                user_id,
+                thread_id,
+                file_byte,
+                mime_byte,
+                filename,
+                chatGraph,
+                [callback_handler],
+            )
+        finally:
+            loop.call_soon_threadsafe(event_queue.put_nowait, None)
+
+    invocation = asyncio.create_task(asyncio.to_thread(invoke_graph))
+    while True:
+        event = await event_queue.get()
+        if event is None:
+            break
+        yield event
+
+    response = await invocation
+    messages = response.get("messages", [])
+    if not messages:
+        raise RuntimeError("The chat graph completed without returning messages.")
+    response_text, chart_url = _response_details(messages)
+    yield {"type": "complete", "AIMessage": response_text, "chart_url": chart_url}
 
 def delete_user_checkpoints(thread_ids: list[str]):
     if not thread_ids:

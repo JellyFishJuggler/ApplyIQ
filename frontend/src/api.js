@@ -97,6 +97,76 @@ export function sendChat(message, threadId, file = null) {
   });
 }
 
+export async function sendChatStream(message, threadId, file, onEvent) {
+  const formData = new FormData();
+  formData.append('message', message);
+  formData.append('thread_id', threadId);
+  if (file) formData.append('file', file);
+
+  const response = await fetch(`${API_URL}/chat/stream`, {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  });
+
+  if (!response.ok) {
+    const responseBody = await response.text();
+    let data;
+    try {
+      data = responseBody ? JSON.parse(responseBody) : {};
+    } catch {
+      data = { detail: responseBody.replace(/^Error:\s*/, '') };
+    }
+
+    if (response.status === 401) {
+      fetch(`${API_URL}/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
+      window.dispatchEvent(new Event('auth:expired'));
+    }
+    throw new Error(data.detail || `Request failed (${response.status}).`);
+  }
+
+  if (!response.body) {
+    throw new Error('The server did not provide a streaming response.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  function dispatchFrame(frame) {
+    const data = frame
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n');
+    if (!data) return;
+
+    const event = JSON.parse(data);
+    if (event.type === 'error') {
+      throw new Error(event.detail || 'Failed to generate response.');
+    }
+    onEvent(event);
+  }
+
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+
+    let frameEnd = buffer.search(/\r?\n\r?\n/);
+    while (frameEnd !== -1) {
+      const separator = buffer.match(/\r?\n\r?\n/);
+      dispatchFrame(buffer.slice(0, frameEnd));
+      buffer = buffer.slice(frameEnd + separator[0].length);
+      frameEnd = buffer.search(/\r?\n\r?\n/);
+    }
+
+    if (done) {
+      if (buffer.trim()) dispatchFrame(buffer);
+      break;
+    }
+  }
+}
+
 export function deleteUser(username) {
   return request(`/user/${encodeURIComponent(username)}`, { method: 'DELETE' });
 }

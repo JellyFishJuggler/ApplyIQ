@@ -12,7 +12,7 @@ import {
   getThreads,
   getChartImageUrl,
   logout,
-  sendChat as sendChatRequest,
+  sendChatStream as sendChatStreamRequest,
   syncGmail,
   uploadLibraryFile,
 } from '../api.js';
@@ -269,6 +269,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             id: newMessageId(),
             role,
             ...assistantMessage,
+            sources: isAssistantRole(role) && Array.isArray(item.sources) ? item.sources : [],
             attachmentName: item.attachmentName || '',
           };
         }),
@@ -354,28 +355,66 @@ export default function ChatScreen({ username, onSessionEnd }) {
     }
     setUploadNotice({ text: '', success: false });
 
-    const typingId = addMessage({ role: 'ai', content: 'Thinking...', typing: true });
+    const typingId = addMessage({
+      role: 'ai',
+      content: 'Thinking...',
+      typing: true,
+      isSearching: false,
+      searchQuery: '',
+    });
+    let responseData = null;
+    let collectedSources = [];
 
     try {
-      const { ok, status, data } = await sendChatRequest(message, currentThreadId, fileToSend);
-      setMessages((previous) => previous.filter((item) => item.id !== typingId));
+      await sendChatStreamRequest(message, currentThreadId, fileToSend, (event) => {
+        if (event.type === 'tool_start') {
+          setMessages((previous) =>
+            previous.map((item) =>
+              item.id === typingId
+                ? { ...item, isSearching: true, searchQuery: event.query || '' }
+                : item,
+            ),
+          );
+        } else if (event.type === 'tool_end') {
+          const knownUrls = new Set(collectedSources.map((source) => source.url));
+          for (const source of Array.isArray(event.sources) ? event.sources : []) {
+            if (
+              source &&
+              typeof source.url === 'string' &&
+              !knownUrls.has(source.url)
+            ) {
+              knownUrls.add(source.url);
+              collectedSources.push(source);
+            }
+          }
+          setMessages((previous) =>
+            previous.map((item) =>
+              item.id === typingId ? { ...item, isSearching: false } : item,
+            ),
+          );
+        } else if (event.type === 'complete') {
+          responseData = event;
+        }
+      });
 
-      if (ok) {
-        addMessage({
-          role: 'ai',
-          ...normalizeAssistantMessage(data.AIMessage, data.chart_url),
-        });
-      } else {
-        const detail = typeof data.detail === 'string' ? data.detail : '';
-        const errorMessage =
-          status === 401
-            ? 'Unauthorized or session expired.'
-            : detail || `Request failed (${status}).`;
-        appendError(errorMessage, message, fileToSend);
-      }
-    } catch {
       setMessages((previous) => previous.filter((item) => item.id !== typingId));
-      appendError('Failed to reach server.', message, fileToSend);
+      if (!responseData) {
+        throw new Error('The server closed the response before it was complete.');
+      }
+      addMessage({
+        role: 'ai',
+        ...normalizeAssistantMessage(responseData.AIMessage, responseData.chart_url),
+        sources: Array.isArray(responseData.sources) ? responseData.sources : collectedSources,
+      });
+    } catch (error) {
+      setMessages((previous) => previous.filter((item) => item.id !== typingId));
+      appendError(
+        error instanceof TypeError
+          ? 'Failed to reach server.'
+          : error.message || 'Failed to generate response.',
+        message,
+        fileToSend,
+      );
     }
   }
 
@@ -848,7 +887,16 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
     if (!message.typing && !normalizeText(message.content).trim() && !message.chartUrl) return null;
 
     if (message.typing) {
-      return <div className={`chat-msg ai typing${continuedAssistant ? ' continuation' : ''}`}>{message.content}</div>;
+      return (
+        <div className={`chat-msg ai typing${continuedAssistant ? ' continuation' : ''}`}>
+          {message.isSearching && (
+            <div className="searching-pill" role="status" aria-live="polite">
+              🔍 Searching web for "{message.searchQuery}"...
+            </div>
+          )}
+          {message.content}
+        </div>
+      );
     }
 
     return (
@@ -859,6 +907,7 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
         {message.chartUrl && (
           <GeneratedChart chartUrl={message.chartUrl} />
         )}
+        {message.sources?.length > 0 && <SourceChips sources={message.sources} />}
       </div>
     );
   }
@@ -877,6 +926,42 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
   }
 
   return null;
+}
+
+function SourceChips({ sources }) {
+  const validSources = sources.filter((source) => {
+    try {
+      const url = new URL(source.url);
+      return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  });
+  if (validSources.length === 0) return null;
+
+  return (
+    <details className="source-dropdown">
+      <summary>Sources</summary>
+      <ul className="source-list">
+        {validSources.map((source) => {
+          const url = new URL(source.url);
+          return (
+            <li key={source.url}>
+              <a
+                className="source-link"
+                href={source.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={source.url}
+              >
+                {source.title || url.hostname}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
 }
 
 function GeneratedChart({ chartUrl }) {

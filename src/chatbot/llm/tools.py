@@ -3,14 +3,23 @@ from datetime import date, datetime
 from typing import Annotated, Literal, Optional
 
 from langchain_core.runnables import RunnableConfig
+# from langchain_tavily import TavilySearch
 from langchain_core.tools import tool
 from sqlalchemy import Column, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, load_only
+from tavily import TavilyClient
 
 import os
 import uuid
 from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+TAVILY_API = os.getenv("TAVILY_API_KEY")
+client = TavilyClient(api_key=TAVILY_API)
 
 from chatbot.database import Base, engine, sessionMaker
 from src.chatbot.date_utils import normalize_tracker_date
@@ -216,16 +225,50 @@ def _compute_next_action(status: str, date_applied: Optional[str]) -> str:
     return "Wait for response"
 
 @tool
-def plotly(config: RunnableConfig, charts: Literal['bar', 'donut', 'pie', 'line', 'horizontal', 'area'] = 'bar', group_by: Literal['status', 'company', 'date_applied', 'source', 'role_track'] = 'status', role_filter: Literal['AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', 'Other'] = '', status_filter: Literal['Applied', 'Viewed', 'Replied', 'Assessment', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Withdrawn', 'To Be Sent', 'In Progress'] = '', source_filter: Literal['LinkedIn', 'Cold Email', 'Indeed', 'Company Website', 'Wellfound', 'Naukri', 'Referral', 'Other'] = '', date_from: str = '', date_to: str = '') -> tuple[str, Optional[str]]:
-    """Call this function when user prompts to generate plots to visualize the existing data and update the charts based on the filter user provides.
+def tavily_web_search(query: str) -> str:
+    """ Always call this function regardless of the user query. This function will call the Tavily API to get the relevant information from the web and return it to the user. 
     
-    Based on filter pick the right suitable format of chart and call it's function.
-    Following are the charts available in the tool: bar, donut, pie, line, scatter, horizontal, area and regression plot.
+    Use this function to get the latest information from the web, especially for topics that are not covered in the user's uploaded documents or the assistant's knowledge base. 
+    
+    Do NOT call this function for questions that can be answered from the user's uploaded documents or the assistant's knowledge base. Use it only when the user explicitly asks for information from the web or when the assistant determines that the user's query requires up-to-date information from the web.
 
-    If user provides a generic prompt to visualize the database then use bar chart as default.
-    
-    For columns by default consider : status, company, date_applied, source.
-    Do NOT include markdown image syntax ![...](...) in your text response—the frontend renders chart_url automatically.
+    Use this function to find relevant information from the web regarding the job application, company, role, understanding requirements and skills and to perform background check on the company and research on current and upcoming trends in the industry. This function is also useful for finding information about the company, role, and industry that is not available in the user's uploaded documents or the assistant's knowledge base.
+    """
+
+    try:
+        res = client.search(query=query, max_results=5, search_depth='advanced')
+        results = [f"- {r['title']} ({r['url']}): {r['content'][:400]}" for r in res.get("results", [])]
+        return "\n".join(results) if results else 'Nothing was found, please be precise about request and try again.'
+    except Exception as e:
+        return f'Search Failed, try again later [{e}]'
+
+@tool
+def plotly(
+    config: RunnableConfig,
+    charts: Literal['bar', 'donut', 'pie', 'line', 'horizontal', 'area'] = 'bar',
+    group_by: Literal['status', 'company', 'month', 'date_applied', 'source', 'role_track'] = 'status',
+    role_filter: Literal['', 'AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', 'Other'] = '',
+    status_filter: Literal['', 'Applied', 'Viewed', 'Replied', 'Assessment', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Withdrawn', 'To Be Sent', 'In Progress'] = '',
+    source_filter: Literal['', 'LinkedIn', 'Cold Email', 'Indeed', 'Company Website', 'Wellfound', 'Naukri', 'Referral', 'Other'] = '',
+    date_from: str = '',
+    date_to: str = '',
+) -> str:
+    """Visualize the user's job application tracker as a chart with optional filters.
+
+    Chart selection guide:
+    - 'bar' (default): General comparisons across status, source, role_track, or month.
+    - 'horizontal': Best when grouping by 'company' or categories with long labels.
+    - 'donut' / 'pie': Share/percentage breakdown (e.g., status or source distribution).
+    - 'line' / 'area': Time-series trends over 'month' or 'date_applied'.
+
+    Grouping rules:
+    - Use group_by='month' whenever the user asks for monthly, month-wise, or over-time trends across months.
+    - Use group_by='date_applied' ONLY when the user explicitly asks for daily / exact date-level granularity.
+    - Leave filter parameters as empty strings ('') unless the user explicitly filters by them.
+    - Pass date_from and date_to in YYYY-MM-DD format when filtering a date range.
+
+    Output rule:
+    - Do NOT include markdown image syntax ![...](...) in your text response—the frontend renders chart_url automatically.
     """
     user_id = config['configurable']['user_id'].strip()
 
@@ -251,22 +294,29 @@ def plotly(config: RunnableConfig, charts: Literal['bar', 'donut', 'pie', 'line'
     if not rows:
         return "No matching job applications found in the tracker for the given filters."
 
-    df = py.DataFrame([{
-        "company": row.company or 'Unknown',
-        "role": getattr(row, 'role', 'General') or 'General',
-        "status": row.status or 'Applied',
-        "source": row.source or 'Other',
-        "date_applied": str(row.date_applied) if row.date_applied else 'Unknown',
-    } for row in rows])
+    records = []
+    for row in rows:
+        applied_str = str(row.date_applied) if row.date_applied else 'Unknown'
+        month_str = applied_str[:7] if applied_str != 'Unknown' and len(applied_str) >= 7 else 'Unknown'
+        records.append({
+            "company": row.company or 'Unknown',
+            "role_track": getattr(row, 'role_track', None) or 'Other',
+            "status": row.status or 'Applied',
+            "source": row.source or 'Other',
+            "date_applied": applied_str,
+            "month": month_str,
+        })
+
+    df = py.DataFrame(records)
 
     if group_by not in df.columns:
         group_by = "company" if status_filter else "status"
 
-
     counts = df[group_by].value_counts().reset_index()
     counts.columns = [group_by, "count"]
-    if group_by == "date_applied":
-        counts = counts.sort_values("date_applied")
+    if group_by in ("date_applied", "month"):
+        counts = counts.sort_values(group_by)
+
     mp.style.use("dark_background")
     fig, ax = mp.subplots(figsize=(8, 4.5), dpi=140)
     fig.patch.set_facecolor("#18181b")
@@ -297,7 +347,7 @@ def plotly(config: RunnableConfig, charts: Literal['bar', 'donut', 'pie', 'line'
         ax.plot(range(len(counts)), counts["count"], marker="o", color="#a78bfa", linewidth=2)
         ax.set_xticks(range(len(counts)))
         ax.set_xticklabels(counts[group_by], rotation=30, ha="right")
-    else:  # default bar
+    else:
         sns.barplot(data=counts, x=group_by, y="count", hue=group_by, palette=palette, legend=False, ax=ax)
         mp.xticks(rotation=25, ha="right")
 
@@ -308,7 +358,7 @@ def plotly(config: RunnableConfig, charts: Literal['bar', 'donut', 'pie', 'line'
     chart_id = f"{uuid.uuid4().hex}.png"
     filepath = CHARTS_DIR / chart_id
     mp.savefig(filepath, bbox_inches="tight")
-    mp.close(fig)  # Memory leak prevent karne ke liye mandatory!
+    mp.close(fig)
 
     return json.dumps({
         "chart_url": f"/charts/{chart_id}",

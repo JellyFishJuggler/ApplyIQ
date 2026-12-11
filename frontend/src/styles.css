@@ -227,6 +227,16 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
     border: 1px solid rgba(248, 113, 113, 0.3); font-size: 13px; padding: 9px 14px; border-radius: 12px;
 }
 .typing { color: var(--text-secondary); font-style: italic; }
+.searching-pill {
+    display: table; margin: 0 0 9px; padding: 4px 10px; border: 1px solid var(--border-subtle);
+    border-radius: 999px; background: rgba(255, 255, 255, 0.035); color: var(--text-secondary);
+    font-size: 12px; font-style: normal; line-height: 1.5;
+}
+.source-dropdown { margin-top: 12px; color: var(--text-secondary); font-size: 13px; }
+.source-dropdown summary { width: fit-content; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.source-list { display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 6px 0 0; padding: 0; }
+.source-link { color: #c4b5fd; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.source-link:hover { color: var(--text-primary); }
 
 /* Markdown */
 .chat-msg.ai p { margin: 0 0 10px; }
