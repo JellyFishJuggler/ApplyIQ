@@ -224,34 +224,17 @@ def _compute_next_action(status: str, date_applied: Optional[str]) -> str:
             pass
     return "Wait for response"
 
-@tool
-def tavily_web_search(query: str) -> str:
-    """ Always call this function regardless of the user query. This function will call the Tavily API to get the relevant information from the web and return it to the user. 
-    
-    Use this function to get the latest information from the web, especially for topics that are not covered in the user's uploaded documents or the assistant's knowledge base. 
-    
-    Do NOT call this function for questions that can be answered from the user's uploaded documents or the assistant's knowledge base. Use it only when the user explicitly asks for information from the web or when the assistant determines that the user's query requires up-to-date information from the web.
-
-    Use this function to find relevant information from the web regarding the job application, company, role, understanding requirements and skills and to perform background check on the company and research on current and upcoming trends in the industry. This function is also useful for finding information about the company, role, and industry that is not available in the user's uploaded documents or the assistant's knowledge base.
-    """
-
-    try:
-        res = client.search(query=query, max_results=5, search_depth='advanced')
-        results = [f"- {r['title']} ({r['url']}): {r['content'][:400]}" for r in res.get("results", [])]
-        return "\n".join(results) if results else 'Nothing was found, please be precise about request and try again.'
-    except Exception as e:
-        return f'Search Failed, try again later [{e}]'
 
 @tool
 def plotly(
     config: RunnableConfig,
     charts: Literal['bar', 'donut', 'pie', 'line', 'horizontal', 'area'] = 'bar',
     group_by: Literal['status', 'company', 'month', 'date_applied', 'source', 'role_track'] = 'status',
-    role_filter: Literal['', 'AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', 'Other'] = '',
-    status_filter: Literal['', 'Applied', 'Viewed', 'Replied', 'Assessment', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Withdrawn', 'To Be Sent', 'In Progress'] = '',
-    source_filter: Literal['', 'LinkedIn', 'Cold Email', 'Indeed', 'Company Website', 'Wellfound', 'Naukri', 'Referral', 'Other'] = '',
-    date_from: str = '',
-    date_to: str = '',
+    role_filter: Optional[Literal['AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', 'Other']] = None,
+    status_filter: Optional[Literal['Applied', 'Viewed', 'Replied', 'Assessment', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Withdrawn', 'To Be Sent', 'In Progress']] = None,
+    source_filter: Optional[Literal['LinkedIn', 'Cold Email', 'Indeed', 'Company Website', 'Wellfound', 'Naukri', 'Referral', 'Other']] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
 ) -> str:
     """Visualize the user's job application tracker as a chart with optional filters.
 
@@ -261,10 +244,10 @@ def plotly(
     - 'donut' / 'pie': Share/percentage breakdown (e.g., status or source distribution).
     - 'line' / 'area': Time-series trends over 'month' or 'date_applied'.
 
-    Grouping rules:
+    Grouping & filter rules:
     - Use group_by='month' whenever the user asks for monthly, month-wise, or over-time trends across months.
     - Use group_by='date_applied' ONLY when the user explicitly asks for daily / exact date-level granularity.
-    - Leave filter parameters as empty strings ('') unless the user explicitly filters by them.
+    - Omit optional filter parameters unless the user explicitly filters by them.
     - Pass date_from and date_to in YYYY-MM-DD format when filtering a date range.
 
     Output rule:
