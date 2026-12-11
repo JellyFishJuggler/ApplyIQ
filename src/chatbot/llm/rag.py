@@ -1,4 +1,5 @@
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_community.document_loaders import TextLoader
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import Column, String, Text
 
@@ -25,7 +26,6 @@ class DocumentChunk(Base):
 
 
 Base.metadata.create_all(bind=engine)
-
 
 def chunk_text(text: str, chunk_size: int = 1200, overlap: int = 120) -> list[str]:
     """Split text into overlapping word windows for document ingestion."""

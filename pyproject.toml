@@ -37,6 +37,7 @@ dependencies = [
     "matplotlib>=3.11.2",
     "seaborn>=0.13.2",
     "numpy>=2.5.5",
+    "langchain-community>=0.4.2",
 ]
 
 [project.scripts]

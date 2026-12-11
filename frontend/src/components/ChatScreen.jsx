@@ -720,7 +720,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                   <input
                     ref={libraryFileInputRef}
                     type="file"
-                    accept=".txt,.pdf,text/plain,application/pdf"
+                    accept=".txt,.md,.csv,.pdf,text/plain,text/markdown,text/csv,application/pdf"
                     className="hidden"
                     onChange={handleLibraryFileChange}
                   />

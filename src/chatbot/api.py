@@ -861,7 +861,7 @@ async def chat(
 @app.post("/library/upload")
 async def upload(file: UploadFile = File(...), currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
     raw_bytes = await file.read()
-    if file.filename.lower().endswith(".txt"):
+    if file.filename.lower().endswith((".txt", ".md", ".csv")):
         text = raw_bytes.decode("utf-8")
     elif file.filename.lower().endswith(".pdf"):
         reader = PdfReader(BytesIO(raw_bytes))
