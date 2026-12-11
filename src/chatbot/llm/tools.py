@@ -226,6 +226,27 @@ def _compute_next_action(status: str, date_applied: Optional[str]) -> str:
 
 
 @tool
+def tavily_web_search(query: str) -> str:
+    """ Always call this function regardless of the user query. This function will call the Tavily API to get the relevant information from the web and return it to the user.
+
+    Use this function to get the latest information from the web, especially for topics that are not covered in the user's uploaded documents or the assistant's knowledge base.
+
+    Do NOT call this function for questions that can be answered from the user's uploaded documents or the assistant's knowledge base. Use it only when the user explicitly asks for information from the web or when the assistant determines that the user's query requires up-to-date information from the web.
+
+    Use this function to find relevant information from the web regarding the job application, company, role, understanding requirements and skills and to perform background check on the company and research on current and upcoming trends in the industry. This function is also useful for finding information about the company, role, and industry that is not available in the user's uploaded documents or the assistant's knowledge base.
+    """
+    try:
+        res = client.search(query=query, max_results=5, search_depth="advanced")
+        results = [
+            f"- {r['title']} ({r['url']}): {r['content'][:400]}"
+            for r in res.get("results", [])
+        ]
+        return "\n".join(results) if results else "Nothing was found, please be precise about request and try again."
+    except Exception as e:
+        return f"Search Failed, try again later [{e}]"
+
+
+@tool
 def plotly(
     config: RunnableConfig,
     charts: Literal['bar', 'donut', 'pie', 'line', 'horizontal', 'area'] = 'bar',
