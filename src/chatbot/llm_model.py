@@ -110,6 +110,8 @@ Known user memories and uploaded documents:
 
 Rules:
 - Use your tools whenever the user asks about detailed contents of their resume, skills, projects, JD match, interview practice, or tracking/listing job applications.
+- Whenever the user asks to show, create, or display a chart, graph, or visualization of their application tracker, always call the `plotly` tool, even if you have already retrieved the underlying counts with another tool.
+- Never claim that a chart was generated or rendered unless the `plotly` tool returned successfully.
 - For application submission counts, filter only on `date_applied`; for recently updated statuses, filter only on `updated_at`. Never combine these date ranges.
 - You may directly reference high-level facts listed in the known user memories above (such as uploaded filenames and document summaries).
 - Never claim you saved, updated, or retrieved an application or deeper resume detail without calling the appropriate tool first.
