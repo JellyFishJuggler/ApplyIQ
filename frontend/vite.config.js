@@ -15,6 +15,7 @@ const apiRoutes = [
   '/history',
   '/threads',
   '/user',
+  '/api',
   '/health',
   '/charts',
   '/auth/gmail',

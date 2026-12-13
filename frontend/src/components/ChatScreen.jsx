@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import {
   createThread as createThreadRequest,
   connectGmail,
   deleteUser,
-  deleteChartFile,
   deleteLibraryFile,
   deleteThread as deleteThreadRequest,
+  deleteApplication,
+  getApplications,
   getLibrary,
   getSession,
   getHistory,
@@ -14,11 +16,27 @@ import {
   logout,
   sendChatStream as sendChatStreamRequest,
   syncGmail,
+  updateApplication,
   uploadLibraryFile,
 } from '../api.js';
 import { normalizeText, renderMarkdown } from '../utils/markdown.js';
 
 let messageSequence = 0;
+
+const APPLICATION_STATUSES = [
+  'Applied',
+  'Viewed',
+  'Replied',
+  'Assessment',
+  'Interview',
+  'Offer',
+  'Rejected',
+  'Ghosted',
+  'Withdrawn',
+  'To Be Sent',
+  'In Progress',
+];
+const APPLICATIONS_PER_PAGE = 6;
 
 function newMessageId() {
   messageSequence += 1;
@@ -46,6 +64,13 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const [libraryNotice, setLibraryNotice] = useState({ text: '', error: false });
   const [selectedLibraryFile, setSelectedLibraryFile] = useState('');
   const [deletingLibraryFile, setDeletingLibraryFile] = useState('');
+  const [applications, setApplications] = useState([]);
+  const [applicationsLoading, setApplicationsLoading] = useState(false);
+  const [applicationsNotice, setApplicationsNotice] = useState({ text: '', error: false });
+  const [savingApplicationId, setSavingApplicationId] = useState(null);
+  const [deletingApplicationId, setDeletingApplicationId] = useState(null);
+  const [applicationsPage, setApplicationsPage] = useState(1);
+  const [expandedApplicationId, setExpandedApplicationId] = useState(null);
 
   const chatBoxRef = useRef(null);
   const inputRef = useRef(null);
@@ -53,6 +78,19 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const libraryFileInputRef = useRef(null);
   const startedRef = useRef(false);
   const historyRequestRef = useRef(0);
+
+  const applicationsPageCount = Math.ceil(applications.length / APPLICATIONS_PER_PAGE);
+  const currentApplicationsPage = Math.min(applicationsPage, Math.max(1, applicationsPageCount));
+  const pagedApplications = applications.slice(
+    (currentApplicationsPage - 1) * APPLICATIONS_PER_PAGE,
+    currentApplicationsPage * APPLICATIONS_PER_PAGE,
+  );
+
+  useEffect(() => {
+    setApplicationsPage((page) =>
+      Math.min(page, Math.max(1, Math.ceil(applications.length / APPLICATIONS_PER_PAGE))),
+    );
+  }, [applications.length]);
 
   useEffect(() => {
     // Guard against StrictMode's development-only double effect.
@@ -247,6 +285,90 @@ export default function ChatScreen({ username, onSessionEnd }) {
     loadLibrary();
   }
 
+  async function loadApplications({ clearNotice = true } = {}) {
+    setApplicationsLoading(true);
+    if (clearNotice) setApplicationsNotice({ text: '', error: false });
+    try {
+      const { ok, data } = await getApplications();
+      if (!ok) {
+        setApplicationsNotice({
+          text: typeof data.detail === 'string' ? data.detail : 'Could not load applications.',
+          error: true,
+        });
+        return;
+      }
+
+      setApplications(Array.isArray(data.entries) ? data.entries : []);
+    } catch {
+      setApplicationsNotice({ text: 'Failed to reach server.', error: true });
+    } finally {
+      setApplicationsLoading(false);
+    }
+  }
+
+  function openApplications() {
+    setActiveView('applications');
+    setSidebarOpen(false);
+    loadApplications();
+  }
+
+  async function handleApplicationStatusChange(application, status) {
+    if (status === application.status) return;
+
+    setSavingApplicationId(application.id);
+    setApplicationsNotice({ text: '', error: false });
+    try {
+      const { ok, data } = await updateApplication(application.id, { status });
+      if (!ok) {
+        setApplicationsNotice({
+          text: typeof data.detail === 'string' ? data.detail : 'Could not update application.',
+          error: true,
+        });
+        return;
+      }
+
+      setApplications((previous) =>
+        previous.map((item) =>
+          item.id === application.id ? { ...item, ...data.entry } : item,
+        ),
+      );
+      setApplicationsNotice({
+        text: `Updated ${application.company || 'application'} to ${status}.`,
+        error: false,
+      });
+    } catch {
+      setApplicationsNotice({ text: 'Failed to reach server.', error: true });
+    } finally {
+      setSavingApplicationId(null);
+    }
+  }
+
+  async function handleDeleteApplication(application) {
+    if (!window.confirm(`Delete ${application.company || 'this application'} — ${application.role || 'role'}?`)) {
+      return;
+    }
+
+    setDeletingApplicationId(application.id);
+    setApplicationsNotice({ text: '', error: false });
+    try {
+      const { ok, data } = await deleteApplication(application.id);
+      if (!ok) {
+        setApplicationsNotice({
+          text: typeof data.detail === 'string' ? data.detail : 'Could not delete application.',
+          error: true,
+        });
+        return;
+      }
+
+      setApplications((previous) => previous.filter((item) => item.id !== application.id));
+      setApplicationsNotice({ text: 'Application deleted.', error: false });
+    } catch {
+      setApplicationsNotice({ text: 'Failed to reach server.', error: true });
+    } finally {
+      setDeletingApplicationId(null);
+    }
+  }
+
   async function openThread(threadId) {
     setCurrentThreadId(threadId);
     setMessages([]);
@@ -263,8 +385,11 @@ export default function ChatScreen({ username, onSessionEnd }) {
         history.map((item) => {
           const role = item.role === 'assistant' ? 'ai' : item.role;
           const assistantMessage = isAssistantRole(role)
-            ? normalizeAssistantMessage(item.content, item.chartUrl || item.chart_url)
-            : { content: normalizeText(item.content), chartUrl: '' };
+            ? normalizeAssistantMessage(
+                item.content,
+                item.chart_urls || item.chart_url || item.chartUrl,
+              )
+            : { content: normalizeText(item.content), chartUrls: [] };
           return {
             id: newMessageId(),
             role,
@@ -364,6 +489,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
     });
     let responseData = null;
     let collectedSources = [];
+    const collectedCharts = [];
 
     try {
       await sendChatStreamRequest(message, currentThreadId, fileToSend, (event) => {
@@ -392,6 +518,10 @@ export default function ChatScreen({ username, onSessionEnd }) {
               item.id === typingId ? { ...item, isSearching: false } : item,
             ),
           );
+        } else if (event.type === 'chart') {
+          if (typeof event.url === 'string' && !collectedCharts.includes(event.url)) {
+            collectedCharts.push(event.url);
+          }
         } else if (event.type === 'complete') {
           responseData = event;
         }
@@ -403,7 +533,10 @@ export default function ChatScreen({ username, onSessionEnd }) {
       }
       addMessage({
         role: 'ai',
-        ...normalizeAssistantMessage(responseData.AIMessage, responseData.chart_url),
+        ...normalizeAssistantMessage(
+          responseData.AIMessage,
+          responseData.chart_urls?.length ? responseData.chart_urls : collectedCharts,
+        ),
         sources: Array.isArray(responseData.sources) ? responseData.sources : collectedSources,
       });
     } catch (error) {
@@ -586,6 +719,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     className="thread-menu-delete"
                     onClick={() => handleDeleteThread(thread.thread_id)}
                   >
+                    <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
                     Delete
                   </button>
                 </div>
@@ -628,6 +762,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             Log out
           </button>
           <button className="delete-btn" onClick={handleDeleteAccount}>
+            <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
             Delete account
           </button>
         </div>
@@ -661,6 +796,12 @@ export default function ChatScreen({ username, onSessionEnd }) {
               onClick={openLibrary}
             >
               Library
+            </button>
+            <button
+              className={`top-tab${activeView === 'applications' ? ' active' : ''}`}
+              onClick={openApplications}
+            >
+              Applications
             </button>
           </div>
         </div>
@@ -745,7 +886,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
               </div>
             </div>
           </>
-        ) : (
+        ) : activeView === 'library' ? (
           <div className="library-view">
             <div className="library-panel">
               <div className="library-header">
@@ -814,9 +955,159 @@ export default function ChatScreen({ username, onSessionEnd }) {
                   onClick={handleDeleteLibraryFile}
                   disabled={!selectedLibraryFile || !!deletingLibraryFile}
                 >
-                  {deletingLibraryFile ? 'Deleting…' : 'Delete selected file'}
+                  {deletingLibraryFile ? (
+                    'Deleting…'
+                  ) : (
+                    <>
+                      <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
+                      Delete selected file
+                    </>
+                  )}
                 </button>
               </div>
+            </div>
+          </div>
+        ) : (
+          <div className="library-view">
+            <div className="library-panel">
+              <div className="library-header">
+                <div>
+                  <div className="library-title">Applications</div>
+                  <div className="library-subtitle">
+                    Your tracked job applications. Change a status inline or remove an entry.
+                  </div>
+                </div>
+                <div className="library-header-buttons">
+                  <button
+                    className="library-refresh-btn"
+                    onClick={loadApplications}
+                    disabled={applicationsLoading}
+                  >
+                    {applicationsLoading ? 'Loading…' : 'Refresh'}
+                  </button>
+                </div>
+              </div>
+
+              {applicationsNotice.text && (
+                <div
+                  className={`library-notice${applicationsNotice.error ? ' error' : ''}`}
+                  role="status"
+                >
+                  {applicationsNotice.text}
+                </div>
+              )}
+
+              {applicationsLoading && applications.length === 0 ? (
+                <div className="library-empty">Loading applications…</div>
+              ) : applications.length === 0 ? (
+                <div className="library-empty">No job applications tracked yet.</div>
+              ) : (
+                <ul className="applications-list">
+                  {pagedApplications.map((application) => (
+                    <li key={application.id} className="application-card">
+                      <div className="application-card-heading">
+                        <div className="application-main">
+                          <div className="application-company">{application.company || 'Untitled'}</div>
+                          <div className="application-role">{application.role || 'Role not set'}</div>
+                        </div>
+                        <div className="application-actions">
+                          <select
+                            className="application-status"
+                            value={application.status}
+                            onChange={(event) =>
+                              handleApplicationStatusChange(application, event.target.value)
+                            }
+                            disabled={savingApplicationId === application.id}
+                            aria-label={`Status for ${application.company || 'application'}`}
+                          >
+                            {!APPLICATION_STATUSES.includes(application.status) && (
+                              <option value={application.status}>{application.status}</option>
+                            )}
+                            {APPLICATION_STATUSES.map((status) => (
+                              <option key={status} value={status}>
+                                {status}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="application-delete-btn"
+                            onClick={() => handleDeleteApplication(application)}
+                            disabled={deletingApplicationId === application.id}
+                            aria-label={`${deletingApplicationId === application.id ? 'Deleting' : 'Delete'} ${application.company || 'application'}`}
+                            title={`${deletingApplicationId === application.id ? 'Deleting' : 'Delete'} ${application.company || 'application'}`}
+                          >
+                            <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="application-meta">
+                        <span>{application.role_track || 'Other'}</span>
+                        <span>{application.source || 'Other'}</span>
+                        <span>{application.date_applied || 'No date'}</span>
+                      </div>
+                      {application.job_url && (
+                        <a
+                          className="application-link"
+                          href={application.job_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Job link
+                        </a>
+                      )}
+                      {application.notes && (
+                        <div className="application-notes-wrap">
+                          <div
+                            className={`application-notes${expandedApplicationId === application.id ? ' expanded' : ''}`}
+                          >
+                            {application.notes}
+                          </div>
+                          {application.notes.length > 240 && (
+                            <button
+                              type="button"
+                              className="application-expand-btn"
+                              aria-expanded={expandedApplicationId === application.id}
+                              onClick={() =>
+                                setExpandedApplicationId((id) =>
+                                  id === application.id ? null : application.id,
+                                )
+                              }
+                            >
+                              {expandedApplicationId === application.id ? 'Show less' : 'Show more'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {applications.length > APPLICATIONS_PER_PAGE && (
+                <nav className="applications-pagination" aria-label="Application pages">
+                  <button
+                    type="button"
+                    className="application-page-btn"
+                    onClick={() => setApplicationsPage((page) => Math.max(1, page - 1))}
+                    disabled={currentApplicationsPage === 1}
+                  >
+                    Previous
+                  </button>
+                  <span aria-live="polite">
+                    Page {currentApplicationsPage} of {applicationsPageCount}
+                  </span>
+                  <button
+                    type="button"
+                    className="application-page-btn"
+                    onClick={() =>
+                      setApplicationsPage((page) => Math.min(applicationsPageCount, page + 1))
+                    }
+                    disabled={currentApplicationsPage === applicationsPageCount}
+                  >
+                    Next
+                  </button>
+                </nav>
+              )}
             </div>
           </div>
         )}
@@ -852,13 +1143,21 @@ function isAssistantRole(role) {
   return role === 'assistant' || role === 'ai';
 }
 
-function normalizeAssistantMessage(content, chartUrl = '') {
+function normalizeChartUrls(content, chartUrls) {
+  const candidates = [];
+  if (Array.isArray(chartUrls)) candidates.push(...chartUrls);
+  else if (typeof chartUrls === 'string') candidates.push(chartUrls);
+  if (Array.isArray(content) && content.length === 2 && typeof content[1] === 'string') {
+    candidates.push(content[1]);
+  }
+  return [...new Set(candidates.filter((url) => typeof url === 'string' && url.trim()))];
+}
+
+function normalizeAssistantMessage(content, chartUrls = []) {
   const isResponseTuple = Array.isArray(content) && content.length === 2;
   return {
     content: normalizeText(isResponseTuple ? content[0] : content),
-    chartUrl:
-      chartUrl ||
-      (isResponseTuple && typeof content[1] === 'string' ? content[1] : ''),
+    chartUrls: normalizeChartUrls(content, chartUrls),
   };
 }
 
@@ -884,7 +1183,7 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
   }
 
   if (isAssistantRole(message.role)) {
-    if (!message.typing && !normalizeText(message.content).trim() && !message.chartUrl) return null;
+    if (!message.typing && !normalizeText(message.content).trim() && (message.chartUrls?.length ?? 0) === 0) return null;
 
     if (message.typing) {
       return (
@@ -904,9 +1203,9 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
         className={`chat-msg ai${continuedAssistant ? ' continuation' : ''}`}
       >
         <div dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }} />
-        {message.chartUrl && (
-          <GeneratedChart chartUrl={message.chartUrl} />
-        )}
+        {message.chartUrls?.map((url) => (
+          <GeneratedChart key={url} chartUrl={url} />
+        ))}
         {message.sources?.length > 0 && <SourceChips sources={message.sources} />}
       </div>
     );
@@ -965,27 +1264,7 @@ function SourceChips({ sources }) {
 }
 
 function GeneratedChart({ chartUrl }) {
-  const cleanupAttemptedRef = useRef(false);
   const [chartError, setChartError] = useState('');
-  const [cleanupError, setCleanupError] = useState('');
-
-  async function handleChartLoaded() {
-    if (cleanupAttemptedRef.current) return;
-    cleanupAttemptedRef.current = true;
-
-    try {
-      const { ok, status, data } = await deleteChartFile(chartUrl);
-      if (!ok && status !== 404) {
-        setCleanupError(
-          typeof data.detail === 'string'
-            ? data.detail
-            : 'Could not remove the temporary chart from the server.',
-        );
-      }
-    } catch {
-      setCleanupError('Chart displayed, but could not remove its temporary server file.');
-    }
-  }
 
   return (
     <div>
@@ -993,12 +1272,9 @@ function GeneratedChart({ chartUrl }) {
         className="chat-chart"
         src={getChartImageUrl(chartUrl)}
         alt="Generated chart"
-        onLoad={handleChartLoaded}
         onError={() => setChartError('This chart is no longer available. Ask me to generate it again.')}
       />
-      {(chartError || cleanupError) && (
-        <div className="chat-chart-notice">{chartError || cleanupError}</div>
-      )}
+      {chartError && <div className="chat-chart-notice">{chartError}</div>}
     </div>
   );
 }

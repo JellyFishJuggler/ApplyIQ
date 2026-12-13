@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, load_only
 from sqlalchemy import text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from chatbot.model import User, ChatThread, ProcessedEmail
+from chatbot.model import User, ChatThread, ProcessedEmail, ApplicationUpdate
 from chatbot.llm_model import _responseChatBot, _streamResponseChatBot, getHistory, extract_text
 from src.chatbot.memory import extract_and_save_memory
 from src.chatbot.llm.rag import ingest_text
@@ -43,6 +43,8 @@ import random
 import logging
 import json
 import time
+import asyncio
+from contextlib import asynccontextmanager
 
 import httpx
 
@@ -70,7 +72,37 @@ from src.chatbot.gmail_oauth import (
 
 load_dotenv()
 logger = logging.getLogger(__name__)
-app = FastAPI()
+
+CHART_TTL_SECONDS = int(os.getenv("CHART_TTL_HOURS", "168")) * 3600
+
+
+def _cleanup_expired_charts():
+    cutoff = time.time() - CHART_TTL_SECONDS
+    for path in CHARTS_DIR.glob("*.png"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+async def _chart_cleanup_loop():
+    while True:
+        await asyncio.sleep(3600)
+        _cleanup_expired_charts()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _cleanup_expired_charts()
+    task = asyncio.create_task(_chart_cleanup_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -800,7 +832,7 @@ async def chat(
     if not display_text and filename:
         display_text = f"[Attached: {filename}]"
 
-    response = _responseChatBot(
+    response_text, chart_urls = _responseChatBot(
         _humanMessage=display_text,
         user_id=currentUser,
         thread_id=thread_id,
@@ -823,14 +855,15 @@ async def chat(
         if filename:
             attachment_name = "Image" if mime_byte and mime_byte.startswith("image/") else filename
 
-        thread.messages = list(thread.messages or []) + [{"role": "user", "content": display_text, "attachmentName": attachment_name}, {"role": "assistant", "content": response, "attachmentName": ""}]
+        thread.messages = list(thread.messages or []) + [{"role": "user", "content": display_text, "attachmentName": attachment_name}, {"role": "assistant", "content": response_text, "attachmentName": "", "chart_urls": chart_urls}]
     database.commit()
 
     return {
         "username": currentUser,
         "thread_id": thread_id,
         "HumanMessage": display_text,
-        "AIMessage": response,
+        "AIMessage": response_text,
+        "chart_urls": chart_urls,
         "filename": filename,
         "mime_type": mime_byte,
     }
@@ -856,6 +889,7 @@ async def chat_stream(
 
     async def stream_events():
         sources = []
+        chart_urls = []
         try:
             async for event in _streamResponseChatBot(
                 human_message=display_text,
@@ -872,9 +906,17 @@ async def chat_stream(
                         for source in event["sources"]
                         if source["url"] not in known_urls
                     )
+                if event["type"] == "chart":
+                    chart_url = event.get("url")
+                    if chart_url and chart_url not in chart_urls:
+                        chart_urls.append(chart_url)
                 if event["type"] == "complete":
                     response_text = event["AIMessage"]
                     event["sources"] = sources
+                    for chart_url in event.get("chart_urls", []):
+                        if chart_url not in chart_urls:
+                            chart_urls.append(chart_url)
+                    event["chart_urls"] = chart_urls
                     thread = (
                         database.query(ChatThread)
                         .filter(
@@ -905,7 +947,7 @@ async def chat_stream(
                                 "role": "assistant",
                                 "content": response_text,
                                 "attachmentName": "",
-                                "chartUrl": event["chart_url"] or "",
+                                "chart_urls": chart_urls,
                                 "sources": sources,
                             },
                         ]
@@ -1004,41 +1046,83 @@ def _deleteEntryLibrary(filename: str , currentUser: str = Depends(get_current_u
         "file": filename
     }
 
+def _normalize_history_message(message: dict) -> dict:
+    content = message.get("content")
+    attachment_name = message.get("attachmentName", "")
+    if isinstance(content, list):
+        text_blocks = [
+            str(block.get("text", ""))
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        has_image = any(
+            isinstance(block, dict) and block.get("type") == "image_url"
+            for block in content
+        )
+        content = "\n".join(text_blocks)
+        if has_image:
+            attachment_name = "Image"
+    elif message.get("role") == "user" and isinstance(content, str):
+        match = re.match(r"^\[Attached (?:PDF|File): ([^\]]+)\]\n[\s\S]*\n\n([\s\S]*)$", content)
+        if match:
+            attachment_name, content = match.groups()
+
+    chart_urls = []
+    stored = message.get("chart_urls")
+    if isinstance(stored, list):
+        chart_urls.extend(url for url in stored if isinstance(url, str))
+    legacy = message.get("chartUrl") or message.get("chart_url")
+    if isinstance(legacy, str) and legacy:
+        chart_urls.append(legacy)
+
+    return {
+        "role": "assistant" if message.get("role") in ("assistant", "ai") else message.get("role"),
+        "content": content,
+        "attachmentName": attachment_name,
+        "chart_urls": list(dict.fromkeys(chart_urls)),
+    }
+
+
+def _group_assistant_messages(messages: list[dict]) -> list[list[dict]]:
+    groups = []
+    for message in messages:
+        if message["role"] == "user":
+            groups.append([])
+        elif message["role"] == "assistant" and groups:
+            groups[-1].append(message)
+    return groups
+
+
 @app.get("/history/{thread_id}")
 def _getHistory(thread_id: str, currentuser: str = Depends(get_current_user), database: Session = Depends(get_db)) -> dict:
     
     thread = (database.query(ChatThread).filter(currentuser == ChatThread.user_id, thread_id == ChatThread.thread_id).first())
 
+    state_history = getHistory(thread_id=thread_id)
+    raw_history = thread.messages if thread and thread.messages else state_history
+
+    history = [_normalize_history_message(message) for message in raw_history]
+
     if thread and thread.messages:
-        return {"history":thread.messages}
-    
-    history = []
-    for message in getHistory(thread_id=thread_id):
-        content = message["content"]
-        attachment_name = ""
-        if isinstance(content, list):
-            text_blocks = [
-                str(block.get("text", ""))
-                for block in content
-                if isinstance(block, dict) and block.get("type") == "text"
+        cached_groups = _group_assistant_messages(history)
+        state_groups = _group_assistant_messages(
+            [_normalize_history_message(message) for message in state_history]
+        )
+        for cached_group, state_group in zip(cached_groups, state_groups):
+            state_contents = [
+                message["content"]
+                for message in state_group
+                if str(message["content"] or "").strip()
             ]
-            has_image = any(
-                isinstance(block, dict) and block.get("type") == "image_url"
-                for block in content
-            )
-            content = "\n".join(text_blocks)
-            if has_image:
-                attachment_name = "Image"
-        elif message["role"] == "user" and isinstance(content, str):
-            match = re.match(r"^\[Attached (?:PDF|File): ([^\]]+)\]\n[\s\S]*\n\n([\s\S]*)$", content)
-            if match:
-                attachment_name, content = match.groups()
-        history.append({
-            "role": message["role"],
-            "content": content,
-            "attachmentName": attachment_name,
-        })
-        
+            for target, source in zip(reversed(cached_group), reversed(state_contents)):
+                if not str(target["content"] or "").strip():
+                    target["content"] = source
+            if cached_group:
+                for state_message in state_group:
+                    for chart_url in state_message.get("chart_urls", []):
+                        if chart_url not in cached_group[-1]["chart_urls"]:
+                            cached_group[-1]["chart_urls"].append(chart_url)
+
     if thread and history:
         thread.messages = history
         database.commit()
@@ -1448,3 +1532,77 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         status_code=exc.status_code,
         media_type="text/plain",
     )
+
+def _serialize_app(row: JobApplication) -> dict:
+    return {
+        "id": row.id,
+        "company": row.company or "",
+        "role": getattr(row, "role", "") or "",
+        "role_track": getattr(row, "role_track", "") or "Other",
+        "status": row.status or "Applied",
+        "source": row.source or "Other",
+        "date_applied": str(row.date_applied) if row.date_applied else "",
+        "job_url": getattr(row, "job_link", "") or getattr(row, "job_url", "") or "",
+        "notes": getattr(row, "notes", "") or "",
+    }
+
+
+@app.get("/api/applications")
+def get_applications(currentUser: str = Depends(get_current_user)):
+    user_id = currentUser.strip()
+    with sessionMaker() as db:
+        entries = (
+            db.query(JobApplication)
+            .filter(JobApplication.user_id == user_id)
+            .order_by(JobApplication.date_applied.desc(), JobApplication.id.desc())
+            .all()
+        )
+        return {"entries": [_serialize_app(row) for row in entries]}
+
+
+@app.patch("/api/applications/{app_id}")
+def patch_application(
+    app_id: int,
+    payload: ApplicationUpdate,
+    currentUser: str = Depends(get_current_user),
+):
+    user_id = currentUser.strip()
+    with sessionMaker() as db:
+        application = (
+            db.query(JobApplication)
+            .filter(JobApplication.user_id == user_id, JobApplication.id == app_id)
+            .first()
+        )
+        if not application:
+            raise HTTPException(status_code=404, detail="Application not found.")
+
+        updates = payload.model_dump(exclude_unset=True)
+        if "job_url" in updates:
+            updates["job_link"] = updates.pop("job_url")
+        for field, value in updates.items():
+            if hasattr(application, field):
+                setattr(application, field, value)
+
+        db.commit()
+        db.refresh(application)
+        return {"entry": _serialize_app(application)}
+
+@app.delete('/api/applications/{app_id}')
+def delete_application(
+    app_id: int,
+    currentUser: str = Depends(get_current_user)
+):
+    user_id = currentUser.strip()
+    with sessionMaker() as db:
+        application = (
+            db.query(JobApplication)
+            .filter(JobApplication.user_id == user_id, JobApplication.id == app_id)
+            .first()
+        )
+
+        if not application:
+            raise HTTPException(status_code=404, detail="Application not found.")
+
+        db.delete(application)
+        db.commit()
+        return {'deleted_id':app_id}

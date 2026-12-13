@@ -2,6 +2,8 @@ from chatbot.database import Base
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, UniqueConstraint, ForeignKey
 from datetime import datetime, timezone
+from pydantic import BaseModel
+from typing import Optional
 
 class User(Base):
 
@@ -44,3 +46,13 @@ class ProcessedEmail(Base):
     user_id = Column(String, index=True, nullable=False)
     gmail_msg_id = Column(String, nullable=False)
     processed_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+class ApplicationUpdate(BaseModel):
+    company: Optional[str] = None
+    role: Optional[str] = None
+    role_track: Optional[str] = None
+    status: Optional[str] = None
+    source: Optional[str] = None
+    date_applied: Optional[str] = None
+    job_url: Optional[str] = None
+    notes: Optional[str] = None

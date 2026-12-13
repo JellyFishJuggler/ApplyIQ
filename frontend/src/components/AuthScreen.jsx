@@ -30,7 +30,7 @@ export default function AuthScreen({
     try {
       const { data } = await login(loginUsername, loginPassword);
       if (data.login === 'success') {
-        onLoginSuccess(loginUsername);
+        onLoginSuccess(data.username || loginUsername);
       } else if (data.error === 'Please verify your account first.') {
         onShowOtp(loginUsername);
       } else {

@@ -1,4 +1,3 @@
-import json
 from datetime import date, datetime
 from typing import Annotated, Literal, Optional
 
@@ -34,11 +33,16 @@ from src.chatbot.memory import get_memory, delete_user_memories, add_memory
 
 import pandas as py
 import numpy as np
-import matplotlib.pylab as mp
+import threading
+import matplotlib
+matplotlib.use("Agg")
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 import seaborn as sns
 
 CHARTS_DIR = Path(__file__).resolve().parents[3] / "generated_charts"
 CHARTS_DIR.mkdir(parents=True, exist_ok=True)
+_PLOT_LOCK = threading.Lock()
 
 class JobApplication(Base):
     __tablename__ = "job_applications"
@@ -246,33 +250,34 @@ def tavily_web_search(query: str) -> str:
         return f"Search Failed, try again later [{e}]"
 
 
-@tool
+@tool(response_format='content_and_artifact')
 def plotly(
     config: RunnableConfig,
     charts: Literal['bar', 'donut', 'pie', 'line', 'horizontal', 'area'] = 'bar',
-    group_by: Literal['status', 'company', 'month', 'date_applied', 'source', 'role_track'] = 'status',
+    group_by: Literal['status', 'company', 'month', 'week', 'date_applied', 'source', 'role_track'] = 'status',
     role_filter: Optional[Literal['AI/ML', 'Data', 'Software', 'UX/Design', 'Product/Biz', 'Other']] = None,
     status_filter: Optional[Literal['Applied', 'Viewed', 'Replied', 'Assessment', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Withdrawn', 'To Be Sent', 'In Progress']] = None,
     source_filter: Optional[Literal['LinkedIn', 'Cold Email', 'Indeed', 'Company Website', 'Wellfound', 'Naukri', 'Referral', 'Other']] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
-) -> str:
+) -> tuple[str, Optional[dict]]:
     """Visualize the user's job application tracker as a chart with optional filters.
 
     Chart selection guide:
     - 'bar' (default): General comparisons across status, source, role_track, or month.
     - 'horizontal': Best when grouping by 'company' or categories with long labels.
     - 'donut' / 'pie': Share/percentage breakdown (e.g., status or source distribution).
-    - 'line' / 'area': Time-series trends over 'month' or 'date_applied'.
+    - 'line' / 'area': Time-series trends over 'month', 'week', or 'date_applied'.
 
     Grouping & filter rules:
     - Use group_by='month' whenever the user asks for monthly, month-wise, or over-time trends across months.
+    - Use group_by='week' whenever the user asks for weekly or week-wise trends.
     - Use group_by='date_applied' ONLY when the user explicitly asks for daily / exact date-level granularity.
     - Omit optional filter parameters unless the user explicitly filters by them.
     - Pass date_from and date_to in YYYY-MM-DD format when filtering a date range.
 
     Output rule:
-    - Do NOT include markdown image syntax ![...](...) in your text response—the frontend renders chart_url automatically.
+    - Never include markdown image syntax ![...](...) or raw chart JSON in your reply; the frontend renders the chart automatically.
     """
     user_id = config['configurable']['user_id'].strip()
 
@@ -296,78 +301,92 @@ def plotly(
         rows = query.all()
 
     if not rows:
-        return "No matching job applications found in the tracker for the given filters."
+        return "No matching job applications found in the tracker for the given filters.", None
 
     records = []
     for row in rows:
-        applied_str = str(row.date_applied) if row.date_applied else 'Unknown'
-        month_str = applied_str[:7] if applied_str != 'Unknown' and len(applied_str) >= 7 else 'Unknown'
         records.append({
             "company": row.company or 'Unknown',
             "role_track": getattr(row, 'role_track', None) or 'Other',
             "status": row.status or 'Applied',
             "source": row.source or 'Other',
-            "date_applied": applied_str,
-            "month": month_str,
+            "date_applied": str(row.date_applied) if row.date_applied else 'Unknown',
         })
 
     df = py.DataFrame(records)
+    df["date_applied"] = py.to_datetime(df["date_applied"], errors="coerce")
+    df["month"] = df["date_applied"].dt.to_period("M").astype("string").fillna("Unknown")
+    df["week"] = df["date_applied"].dt.to_period("W").astype("string").fillna("Unknown")
+    df["date_applied"] = df["date_applied"].dt.strftime("%Y-%m-%d").fillna("Unknown")
 
     if group_by not in df.columns:
         group_by = "company" if status_filter else "status"
 
     counts = df[group_by].value_counts().reset_index()
     counts.columns = [group_by, "count"]
-    if group_by in ("date_applied", "month"):
+    if group_by in ("date_applied", "month", "week"):
         counts = counts.sort_values(group_by)
 
-    mp.style.use("dark_background")
-    fig, ax = mp.subplots(figsize=(8, 4.5), dpi=140)
-    fig.patch.set_facecolor("#18181b")
-    ax.set_facecolor("#18181b")
-
-    palette = sns.color_palette("viridis", len(counts))
+    palette = sns.color_palette("rainbow", len(counts))
     title = f"Applications by {group_by.replace('_', ' ').title()}"
     if role_filter:
         title += f" ({role_filter})"
 
-    if charts in ("pie", "donut"):
-        wedgeprops = {"width": 0.45, "edgecolor": "#18181b"} if charts == "donut" else {"edgecolor": "#18181b"}
-        ax.pie(
-            counts["count"],
-            labels=counts[group_by],
-            autopct="%1.1f%%",
-            colors=palette,
-            wedgeprops=wedgeprops,
-            textprops={"color": "#e4e4e7"},
-        )
-    elif charts == "horizontal":
-        sns.barplot(data=counts, x="count", y=group_by, hue=group_by, palette=palette, legend=False, ax=ax)
-    elif charts == "line":
-        sns.lineplot(data=counts, x=group_by, y="count", marker="o", color="#a78bfa", linewidth=2.2, ax=ax)
-        mp.xticks(rotation=30, ha="right")
-    elif charts == "area":
-        ax.fill_between(range(len(counts)), counts["count"], color="#8b5cf6", alpha=0.35)
-        ax.plot(range(len(counts)), counts["count"], marker="o", color="#a78bfa", linewidth=2)
-        ax.set_xticks(range(len(counts)))
-        ax.set_xticklabels(counts[group_by], rotation=30, ha="right")
-    else:
-        sns.barplot(data=counts, x=group_by, y="count", hue=group_by, palette=palette, legend=False, ax=ax)
-        mp.xticks(rotation=25, ha="right")
-
-    ax.set_title(title, fontsize=13, fontweight="bold", color="#f4f4f5", pad=12)
-    sns.despine(ax=ax)
-    mp.tight_layout()
-
     chart_id = f"{uuid.uuid4().hex}.png"
     filepath = CHARTS_DIR / chart_id
-    mp.savefig(filepath, bbox_inches="tight")
-    mp.close(fig)
 
-    return json.dumps({
-        "chart_url": f"/charts/{chart_id}",
-        "summary": counts.to_dict(orient="records"),
-    })
+    with _PLOT_LOCK:
+        fig = Figure(figsize=(8, 4.5), dpi=140, facecolor="#18181b")
+        FigureCanvasAgg(fig)
+        ax = fig.add_subplot(111)
+        ax.set_facecolor('#18181b')
+
+        if charts in ("pie", "donut"):
+            wedgeprops = {"width": 0.45, "edgecolor": "#18181b"} if charts == "donut" else {"edgecolor": "#18181b"}
+            ax.pie(
+                counts["count"],
+                labels=counts[group_by],
+                autopct="%1.1f%%",
+                colors=palette,
+                wedgeprops=wedgeprops,
+                textprops={"color": "#e4e4e7"},
+            )
+        elif charts == "horizontal":
+            sns.barplot(data=counts, x="count", y=group_by, hue=group_by, palette=palette, legend=False, ax=ax)
+        elif charts == "line":
+            sns.lineplot(data=counts, x=group_by, y="count", marker="o", color="#a78bfa", linewidth=2.2, ax=ax)
+            ax.tick_params(axis="x", rotation=30)
+            for label in ax.get_xticklabels():
+                label.set_ha("right")
+        elif charts == "area":
+            ax.fill_between(range(len(counts)), counts["count"], color="#8b5cf6", alpha=0.35)
+            ax.plot(range(len(counts)), counts["count"], marker="o", color="#a78bfa", linewidth=2)
+            ax.set_xticks(range(len(counts)))
+            ax.set_xticklabels(counts[group_by], rotation=30, ha="right")
+        else:
+            sns.barplot(data=counts, x=group_by, y="count", hue=group_by, palette=palette, legend=False, ax=ax)
+            ax.tick_params(axis="x", rotation=25)
+            for label in ax.get_xticklabels():
+                label.set_ha("right")
+
+        ax.set_title(title, fontsize=13, fontweight="bold", color="#f4f4f5", pad=12)
+        ax.tick_params(colors="#e4e4e7")
+        ax.xaxis.label.set_color("#e4e4e7")
+        ax.yaxis.label.set_color("#e4e4e7")
+        for spine in ("top", "right"):
+            ax.spines[spine].set_visible(False)
+        for spine in ("bottom", "left"):
+            ax.spines[spine].set_color("#52525b")
+
+        fig.tight_layout()
+        fig.savefig(filepath, bbox_inches="tight", facecolor=fig.get_facecolor())
+
+    summary_text = ", ".join(f"{row[group_by]}: {row['count']}" for _, row in counts.iterrows())
+    return (
+        f"Chart generated ({title}). Breakdown — {summary_text}.",
+        {"chart_url": f"/charts/{chart_id}"},
+    )
+
 
 @tool
 def search_career_documents(

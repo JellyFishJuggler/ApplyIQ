@@ -70,19 +70,32 @@ class State(TypedDict):
     messages: Annotated[list, add_messages]
 
 
-def getHistory(thread_id:str) -> list[str]:
+def getHistory(thread_id:str) -> list[dict]:
     
     config = {"configurable":{"thread_id":thread_id}}
     getGraphState = graph.get_state(config)
 
     mesg = getGraphState.values.get("messages",[])
     chatHistory = list()
+    pending_chart_urls = []
 
     for m in mesg:
         if isinstance(m, HumanMessage):
+            pending_chart_urls = []
             chatHistory.append({"role":"user", "content":m.content})
+        elif isinstance(m, ToolMessage):
+            chart_url = _chart_url_from_tool_message(m)
+            if chart_url and chart_url not in pending_chart_urls:
+                pending_chart_urls.append(chart_url)
         elif isinstance(m, AIMessage):
-            chatHistory.append({"role":"ai", "content":m.content})
+            if not extract_text(m.content).strip():
+                continue
+            chatHistory.append({
+                "role":"ai",
+                "content":m.content,
+                "chart_urls": list(pending_chart_urls),
+            })
+            pending_chart_urls = []
 
     return chatHistory
 
@@ -101,7 +114,10 @@ Rules:
 - You may directly reference high-level facts listed in the known user memories above (such as uploaded filenames and document summaries).
 - Never claim you saved, updated, or retrieved an application or deeper resume detail without calling the appropriate tool first.
 - Rely ONLY on facts in your memory, returned by your tools, or stated in the conversation. Do not guess or fabricate details.
-- For casual greetings (like "hi", "hello"), respond naturally without calling tools."""
+- For casual greetings (like "hi", "hello"), respond naturally without calling tools.
+- If not sure about any question related to job application database do not suggest the use to look into the databse itself and use tools or commands to retrieve/update the information. Instead, inform that you have saved it in your memory and will retrieve it for them when they ask for it.
+- Use the tavily search engine tool for any web search queries. Do not provide any web search results without using the tool.
+- Never include markdown image tags like ![chart](/charts/...) or raw chart JSON in replies; the chart is rendered automatically."""
 
     result = llm.invoke([SystemMessage(content=SYSTEM)] + state["messages"])
     return {"messages": [result]} 
@@ -121,7 +137,7 @@ def extract_text(content) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(block.get("text","") if isinstance(block, dict) else str(BlockingIOError) for block in content)
+        return "".join(block.get("text","") if isinstance(block, dict) else str(block) for block in content)
     if isinstance(content,dict):
         return content.get("text", str(content))
     return str(content)
@@ -165,28 +181,48 @@ def _build_message_content(
             raise HTTPException(status_code=400, detail=f"Unsupported file type: {mime}")
 
 
+_CHART_MARKDOWN_RE = re.compile(r"!\[.*?\]\(/charts/.*?\.(?:png|jpg|svg)\)")
+
+
+def _strip_chart_markdown(text: str) -> str:
+    return _CHART_MARKDOWN_RE.sub("", text).strip()
+
+
+def _chart_url_from_tool_message(message) -> Optional[str]:
+    artifact = getattr(message, "artifact", None)
+    if isinstance(artifact, dict) and isinstance(artifact.get("chart_url"), str):
+        return artifact["chart_url"]
+    if isinstance(message.content, str):
+        try:
+            parsed = json.loads(message.content)
+        except json.JSONDecodeError:
+            return None
+        if isinstance(parsed, dict) and isinstance(parsed.get("chart_url"), str):
+            return parsed["chart_url"]
+    return None
+
+
 def _response_details(messages):
     content_response = messages[-1].content
-    chart_url = None
+    chart_urls = []
     latest_user_message = max(
         (index for index, chat_message in enumerate(messages) if isinstance(chat_message, HumanMessage)),
         default=-1,
     )
     for chat_message in messages[latest_user_message + 1:]:
-        if not isinstance(chat_message, ToolMessage) or not isinstance(chat_message.content, str):
+        if not isinstance(chat_message, ToolMessage):
             continue
-        try:
-            tool_result = json.loads(chat_message.content)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(tool_result, dict) and isinstance(tool_result.get("chart_url"), str):
-            chart_url = tool_result["chart_url"]
+        chart_url = _chart_url_from_tool_message(chat_message)
+        if chart_url and chart_url not in chart_urls:
+            chart_urls.append(chart_url)
 
     if isinstance(content_response, dict) and "chart_url" in content_response:
-        chart_url = content_response["chart_url"] or chart_url
+        chart_url = content_response["chart_url"]
+        if chart_url and chart_url not in chart_urls:
+            chart_urls.append(chart_url)
         content_response = content_response.get("text", "")
 
-    return extract_text(content_response), chart_url
+    return _strip_chart_markdown(extract_text(content_response)), chart_urls
 
 
 def _extract_web_sources(output):
@@ -211,11 +247,11 @@ def _extract_web_sources(output):
     return sources
 
 
-class _WebSearchEventHandler(BaseCallbackHandler):
+class _ToolEventHandler(BaseCallbackHandler):
     def __init__(self, loop, event_queue):
         self.loop = loop
         self.event_queue = event_queue
-        self._active_searches: set[UUID] = set()
+        self._active_tools: dict[UUID, str] = {}
         self._lock = threading.Lock()
 
     def _emit(self, event):
@@ -231,11 +267,14 @@ class _WebSearchEventHandler(BaseCallbackHandler):
         **kwargs: Any,
     ) -> None:
         tool_name = serialized.get("name") or serialized.get("kwargs", {}).get("name")
-        if tool_name != "tavily_web_search":
+        if not tool_name:
             return
 
         with self._lock:
-            self._active_searches.add(run_id)
+            self._active_tools[run_id] = tool_name
+        if tool_name != "tavily_web_search":
+            return
+
         tool_input = inputs or {}
         if not tool_input:
             try:
@@ -247,10 +286,13 @@ class _WebSearchEventHandler(BaseCallbackHandler):
 
     def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
         with self._lock:
-            is_web_search = run_id in self._active_searches
-            self._active_searches.discard(run_id)
-        if is_web_search:
+            tool_name = self._active_tools.pop(run_id, None)
+        if tool_name == "tavily_web_search":
             self._emit({"type": "tool_end", "sources": _extract_web_sources(output)})
+        elif tool_name == "plotly":
+            chart_url = _chart_url_from_tool_message(output)
+            if chart_url:
+                self._emit({"type": "chart", "url": chart_url})
 
 
 def _invoke_chat_graph(
@@ -297,7 +339,7 @@ async def _streamResponseChatBot(
 ):
     loop = asyncio.get_running_loop()
     event_queue = asyncio.Queue()
-    callback_handler = _WebSearchEventHandler(loop, event_queue)
+    callback_handler = _ToolEventHandler(loop, event_queue)
 
     def invoke_graph():
         try:
@@ -325,8 +367,13 @@ async def _streamResponseChatBot(
     messages = response.get("messages", [])
     if not messages:
         raise RuntimeError("The chat graph completed without returning messages.")
-    response_text, chart_url = _response_details(messages)
-    yield {"type": "complete", "AIMessage": response_text, "chart_url": chart_url}
+    response_text, chart_urls = _response_details(messages)
+    yield {
+        "type": "complete",
+        "AIMessage": response_text,
+        "chart_urls": chart_urls,
+        "chart_url": chart_urls[0] if chart_urls else None,
+    }
 
 def delete_user_checkpoints(thread_ids: list[str]):
     if not thread_ids:

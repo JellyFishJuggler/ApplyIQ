@@ -138,7 +138,8 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .thread-menu-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
 .thread-menu { display: flex; padding: 0 4px 2px 8px; }
 .thread-menu-delete {
-    width: 100%; text-align: left; background: transparent; border: none; color: var(--danger);
+    display: inline-flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+    background: transparent; border: none; color: var(--danger);
     padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; transition: background 0.15s;
 }
 .thread-menu-delete:hover { background: rgba(248, 113, 113, 0.12); }
@@ -162,6 +163,7 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .gmail-notice { color: var(--success); font-size: 12px; padding: 2px 12px; }
 .gmail-notice.error { color: var(--danger); }
 .logout-btn, .delete-btn {
+    display: inline-flex; align-items: center; gap: 8px;
     background: transparent; border: none; text-align: left; padding: 9px 12px;
     border-radius: 10px; font-size: 13px; cursor: pointer; transition: background 0.15s;
 }
@@ -374,15 +376,75 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .library-file-meta { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .library-actions { margin-top: 16px; display: flex; justify-content: flex-end; }
 .library-delete-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
     background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35); color: var(--danger);
     padding: 9px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .library-delete-btn:hover:not(:disabled) { background: rgba(248, 113, 113, 0.18); }
 .library-delete-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* Applications view */
+.applications-list {
+    list-style: none; margin: 0; padding: 0; gap: 10px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.application-card {
+    display: flex; flex-direction: column; align-items: stretch; gap: 0;
+    padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border-subtle);
+    background: var(--bg-main); transition: background 0.15s ease;
+}
+.application-card:hover { background: var(--bg-hover); }
+.application-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.application-main { min-width: 0; }
+.application-company { color: var(--text-primary); font-size: 15px; font-weight: 600; }
+.application-role { color: var(--text-secondary); font-size: 13px; margin-top: 2px; }
+.application-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; color: var(--text-muted); font-size: 12px; }
+.application-meta span { background: var(--bg-side); border: 1px solid var(--border-subtle); padding: 2px 8px; border-radius: 999px; }
+.application-link { display: inline-block; margin-top: 8px; color: var(--accent); font-size: 12px; text-decoration: none; }
+.application-link:hover { text-decoration: underline; }
+.application-notes-wrap { min-width: 0; margin-top: 8px; }
+.application-notes {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden;
+    color: var(--text-secondary); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.application-notes.expanded { display: block; overflow: visible; }
+.application-expand-btn {
+    margin-top: 5px; padding: 0; border: 0; background: none; color: var(--accent);
+    font-size: 12px; cursor: pointer;
+}
+.application-expand-btn:hover { text-decoration: underline; }
+.application-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.application-status {
+    background: var(--bg-card); border: 1px solid var(--border-subtle); color: var(--text-primary);
+    appearance: none; -webkit-appearance: none;
+    padding: 8px 34px 8px 10px; border-radius: 9px; font-size: 13px; cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 12px center; background-size: 14px;
+}
+.application-delete-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9px;
+    background: rgba(248, 113, 113, 0.12); color: var(--danger); cursor: pointer;
+}
+.application-delete-btn:hover:not(:disabled) { background: rgba(248, 113, 113, 0.18); }
+.application-delete-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.applications-pagination {
+    display: flex; align-items: center; justify-content: center; gap: 16px;
+    margin-top: 16px; color: var(--text-secondary); font-size: 13px;
+}
+.application-page-btn {
+    background: transparent; border: 1px solid var(--border-subtle); color: var(--text-primary);
+    padding: 7px 11px; border-radius: 8px; font-size: 13px; cursor: pointer;
+}
+.application-page-btn:hover:not(:disabled) { background: var(--bg-hover); }
+.application-page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
 @media (max-width: 768px) {
     .library-header { flex-direction: column; align-items: stretch; }
     .library-header-buttons { justify-content: flex-end; }
     .library-actions { justify-content: stretch; }
     .library-delete-btn { width: 100%; }
+    .applications-list { grid-template-columns: 1fr; }
+    .application-card-heading { flex-wrap: wrap; }
+    .application-actions { justify-content: flex-end; }
 }

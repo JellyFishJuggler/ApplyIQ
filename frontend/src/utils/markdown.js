@@ -30,7 +30,12 @@ export function renderMarkdown(raw) {
   const codeBlocks = [];
   const inlineCodes = [];
 
-  let text = escapeHtml(raw ?? '');
+  let text = escapeHtml(
+    String(raw ?? '').replace(
+      /!\[[^\]]*\]\(\/charts\/[^)\s]*\.(?:png|jpg|svg)\)/gi,
+      '',
+    ),
+  );
 
   text = text.replace(/```[^\n]*\n([\s\S]*?)```/g, (match, code) => {
     codeBlocks.push(code.replace(/\n$/, ''));

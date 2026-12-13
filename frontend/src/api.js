@@ -8,11 +8,20 @@ async function request(path, options = {}) {
     ...options,
   });
   const responseBody = await response.text();
+  const contentType = response.headers.get('content-type') || '';
+  const isHtml = contentType.includes('text/html');
   let data;
   try {
     data = responseBody ? JSON.parse(responseBody) : {};
   } catch {
     data = { detail: responseBody.replace(/^Error:\s*/, '') };
+  }
+
+  if (isHtml) {
+    data = {
+      detail:
+        'The server returned a web page instead of data. Check that the API proxy is configured.',
+    };
   }
 
   if (response.status === 401 && path !== '/logout') {
@@ -21,7 +30,7 @@ async function request(path, options = {}) {
   }
 
   return {
-    ok: response.ok,
+    ok: response.ok && !isHtml,
     status: response.status,
     data,
   };
@@ -77,6 +86,22 @@ export function createThread() {
 
 export function getHistory(threadId) {
   return request(`/history/${encodeURIComponent(threadId)}`);
+}
+
+export function getApplications() {
+  return request('/api/applications');
+}
+
+export function updateApplication(appId, updates) {
+  return request(`/api/applications/${encodeURIComponent(appId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(updates),
+  });
+}
+
+export function deleteApplication(appId) {
+  return request(`/api/applications/${encodeURIComponent(appId)}`, { method: 'DELETE' });
 }
 
 export function deleteThread(threadId) {
@@ -176,7 +201,10 @@ export function getLibrary() {
 }
 
 export function getChartImageUrl(path) {
-  return `${API_URL}${path}`;
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return `${API_URL}${normalized}`;
 }
 
 export function deleteChartFile(chartUrl) {
