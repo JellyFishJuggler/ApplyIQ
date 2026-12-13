@@ -147,9 +147,21 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .thread-list::-webkit-scrollbar { width: 6px; }
 .thread-list::-webkit-scrollbar-thumb { background: var(--border-subtle); border-radius: 3px; }
 
-.side-footer { border-top: 1px solid var(--border-subtle); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
-.user-badge { font-size: 13px; color: var(--text-secondary); padding: 6px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gmail-status { font-size: 12px; color: var(--text-muted); padding: 2px 12px; overflow-wrap: anywhere; }
+.side-footer { border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.profile-link {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+    border: 0; border-radius: 10px; background: transparent; color: var(--text-primary);
+    text-align: left; cursor: pointer;
+}
+.profile-link:hover { background: var(--bg-elevated); }
+.profile-avatar {
+    display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px;
+    border-radius: 50%; background: var(--accent-soft); color: #c4b5fd; font-weight: 700;
+}
+.profile-link-name { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.profile-link-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.profile-link-name span { color: var(--text-muted); font-size: 11px; }
+.gmail-status { display: block; font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .gmail-connect-btn { display: flex; align-items: center; gap: 9px; background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--text-primary); text-align: left; padding: 9px 12px; border-radius: 10px; font-size: 13px; cursor: pointer; }
 .google-icon { width: 16px; height: 16px; flex: 0 0 16px; }
 .gmail-connect-btn:hover { background: var(--bg-hover); }
@@ -159,8 +171,8 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .gmail-sync-btn:disabled { cursor: wait; opacity: 0.7; }
 .gmail-sync-spinner { width: 14px; height: 14px; border: 2px solid rgba(196, 181, 253, 0.35); border-top-color: #c4b5fd; border-radius: 50%; animation: gmail-spin 0.7s linear infinite; }
 @keyframes gmail-spin { to { transform: rotate(360deg); } }
-.gmail-last-sync { color: var(--text-muted); font-size: 11px; padding: 0 12px; }
-.gmail-notice { color: var(--success); font-size: 12px; padding: 2px 12px; }
+.gmail-last-sync { display: block; color: var(--text-muted); font-size: 12px; }
+.gmail-notice { color: var(--success); font-size: 13px; padding: 12px 0 0; }
 .gmail-notice.error { color: var(--danger); }
 .logout-btn, .delete-btn {
     display: inline-flex; align-items: center; gap: 8px;
@@ -171,6 +183,7 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .logout-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
 .delete-btn { color: var(--danger); }
 .delete-btn:hover { background: rgba(248, 113, 113, 0.1); }
+.profile-account-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border-subtle); margin-top: 20px; padding-top: 14px; }
 
 /* Main */
 .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-main); }
@@ -343,8 +356,31 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .top-tab:hover { color: var(--text-primary); }
 .top-tab.active { background: var(--bg-elevated); color: var(--text-primary); }
 
+/* Profile */
+.profile-view { flex: 0 0 auto; padding: 20px 24px 0; }
+.profile-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
+.profile-title { margin: 0 0 5px; font-size: 24px; font-weight: 650; }
+.profile-subtitle { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
+.profile-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border-subtle); }
+.profile-tab {
+    padding: 9px 13px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
+    background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.profile-tab:hover { color: var(--text-primary); }
+.profile-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); }
+.profile-account { padding-top: 20px; }
+.profile-account-card { padding: 20px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-card); }
+.profile-card-heading h2 { margin: 0 0 4px; text-align: left; font-size: 17px; }
+.profile-card-heading p { margin: 0; color: var(--text-muted); font-size: 13px; }
+.profile-setting { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-top: 22px; }
+.profile-setting-copy { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.profile-setting-copy > strong { font-size: 14px; }
+.profile-setting-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.profile-setting-actions .gmail-connect-btn,
+.profile-setting-actions .gmail-sync-btn { white-space: nowrap; }
+
 /* Library view */
-.library-view { flex: 1; min-height: 0; overflow-y: auto; padding: 24px max(16px, calc((100% - 760px) / 2)); }
+.library-view { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 24px; }
 .library-panel { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 20px; }
 .library-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .library-header-buttons { display: flex; gap: 8px; }
@@ -385,7 +421,7 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .library-delete-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Applications view */
-.applications-view { flex: 1; min-height: 0; overflow-y: auto; padding: 24px max(16px, calc((100% - 1180px) / 2)); }
+.applications-view { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 24px; }
 .applications-panel { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 20px; }
 .applications-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 
@@ -487,6 +523,14 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
 .application-page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 @media (max-width: 768px) {
+    .profile-view { padding-right: 16px; padding-left: 16px; }
+    .library-view, .applications-view { padding-right: 16px; padding-left: 16px; }
+    .profile-header { align-items: stretch; flex-direction: column; gap: 14px; }
+    .profile-tabs { overflow-x: auto; }
+    .profile-tab { padding-inline: 10px; white-space: nowrap; }
+    .profile-setting { align-items: stretch; flex-direction: column; gap: 14px; }
+    .profile-setting-actions { flex-wrap: wrap; }
+    .profile-account-actions { align-items: flex-start; flex-direction: column; }
     .library-header { flex-direction: column; align-items: stretch; }
     .library-header-buttons { justify-content: flex-end; }
     .library-actions { justify-content: stretch; }

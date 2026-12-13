@@ -63,9 +63,11 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const [gmailEmail, setGmailEmail] = useState('');
   const [gmailLastSync, setGmailLastSync] = useState('');
   const [gmailNotice, setGmailNotice] = useState({ text: '', error: false });
+  const [accountNotice, setAccountNotice] = useState({ text: '', error: false });
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [syncingGmail, setSyncingGmail] = useState(false);
   const [activeView, setActiveView] = useState('chat');
+  const [profileSection, setProfileSection] = useState('account');
   const [libraryItems, setLibraryItems] = useState([]);
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [libraryUploading, setLibraryUploading] = useState(false);
@@ -90,6 +92,15 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const libraryFileInputRef = useRef(null);
   const startedRef = useRef(false);
   const historyRequestRef = useRef(0);
+
+  function scrollChatToBottom() {
+    requestAnimationFrame(() => {
+      const chatBox = chatBoxRef.current;
+      if (chatBox) {
+        chatBox.scrollTop = chatBox.scrollHeight;
+      }
+    });
+  }
 
   const applicationStatusOptions = [
     ...APPLICATION_STATUSES.filter((status) =>
@@ -194,6 +205,8 @@ export default function ChatScreen({ username, onSessionEnd }) {
     const params = new URLSearchParams(window.location.search);
     if (params.get('gmail') === 'connected') {
       setGmailNotice({ text: 'Gmail connected successfully.', error: false });
+      setActiveView('profile');
+      setProfileSection('account');
       params.delete('gmail');
       const query = params.toString();
       window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
@@ -350,7 +363,8 @@ export default function ChatScreen({ username, onSessionEnd }) {
   }
 
   function openLibrary() {
-    setActiveView('library');
+    setActiveView('profile');
+    setProfileSection('library');
     setSidebarOpen(false);
     loadLibrary();
   }
@@ -377,7 +391,8 @@ export default function ChatScreen({ username, onSessionEnd }) {
   }
 
   function openApplications() {
-    setActiveView('applications');
+    setActiveView('profile');
+    setProfileSection('applications');
     setSidebarOpen(false);
     loadApplications();
   }
@@ -691,6 +706,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
   }
 
   async function handleLogout() {
+    setAccountNotice({ text: '', error: false });
     try {
       const { ok, status } = await logout();
       if (!ok) {
@@ -698,7 +714,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
       }
       onSessionEnd();
     } catch {
-      appendError('Could not log out. Check server connection.');
+      setAccountNotice({ text: 'Could not log out. Check server connection.', error: true });
     }
   }
 
@@ -749,7 +765,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
 
   async function handleDeleteAccount() {
     if (!username) {
-      appendError('No account is signed in.');
+      setAccountNotice({ text: 'No account is signed in.', error: true });
       return;
     }
     if (
@@ -763,9 +779,10 @@ export default function ChatScreen({ username, onSessionEnd }) {
     try {
       const { ok, data } = await deleteUser(username);
       if (!ok) {
-        appendError(
-          typeof data.detail === 'string' ? data.detail : 'Could not delete the account.',
-        );
+        setAccountNotice({
+          text: typeof data.detail === 'string' ? data.detail : 'Could not delete the account.',
+          error: true,
+        });
         return;
       }
 
@@ -775,7 +792,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
         success: true,
       });
     } catch {
-      appendError('Failed to reach server.');
+      setAccountNotice({ text: 'Failed to reach server.', error: true });
     }
   }
 
@@ -839,42 +856,21 @@ export default function ChatScreen({ username, onSessionEnd }) {
           ))}
         </div>
         <div className="side-footer">
-          <div className="user-badge" id="active-user-badge">
-            {username ? `@${username}` : 'Signed in'}
-          </div>
-          <div className="gmail-status">
-            {gmailEmail ? `Gmail: ${gmailEmail}` : 'Gmail not connected'}
-          </div>
-          {gmailLastSync && (
-            <div className="gmail-last-sync">
-              Last sync: {formatGmailSyncTime(gmailLastSync)}
-            </div>
-          )}
-          <button className="gmail-connect-btn" onClick={handleConnectGmail} disabled={connectingGmail}>
-            <GoogleIcon />
-            {connectingGmail ? 'Connecting…' : gmailEmail ? 'Reconnect Gmail' : 'Connect Gmail'}
-          </button>
-          {gmailEmail && (
-            <button
-              className="gmail-sync-btn"
-              onClick={handleSyncGmail}
-              disabled={syncingGmail || connectingGmail}
-            >
-              {syncingGmail && <span className="gmail-sync-spinner" aria-hidden="true" />}
-              {syncingGmail ? 'Syncing Gmail…' : 'Sync Gmail'}
-            </button>
-          )}
-          {gmailNotice.text && (
-            <div className={`gmail-notice${gmailNotice.error ? ' error' : ''}`} role="status">
-              {gmailNotice.text}
-            </div>
-          )}
-          <button className="logout-btn" onClick={handleLogout}>
-            Log out
-          </button>
-          <button className="delete-btn" onClick={handleDeleteAccount}>
-            <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
-            Delete account
+          <button
+            className="profile-link"
+            onClick={() => {
+              setActiveView('profile');
+              setProfileSection('account');
+              setSidebarOpen(false);
+            }}
+          >
+            <span className="profile-avatar" aria-hidden="true">
+              {(username || '?').slice(0, 1).toUpperCase()}
+            </span>
+            <span className="profile-link-name">
+              <strong>{username ? `@${username}` : 'Signed in'}</strong>
+              <span>Profile & settings</span>
+            </span>
           </button>
         </div>
       </aside>
@@ -903,19 +899,109 @@ export default function ChatScreen({ username, onSessionEnd }) {
               Chat
             </button>
             <button
-              className={`top-tab${activeView === 'library' ? ' active' : ''}`}
-              onClick={openLibrary}
+              className={`top-tab${activeView === 'profile' ? ' active' : ''}`}
+              onClick={() => {
+                setActiveView('profile');
+                setProfileSection('account');
+              }}
             >
-              Library
-            </button>
-            <button
-              className={`top-tab${activeView === 'applications' ? ' active' : ''}`}
-              onClick={openApplications}
-            >
-              Applications
+              Profile
             </button>
           </div>
         </div>
+
+        {activeView === 'profile' && (
+          <div className="profile-view">
+            <header className="profile-header">
+              <div>
+                <h1 className="profile-title">Your profile</h1>
+                <p className="profile-subtitle">Manage your account, connected Gmail, and workspace data.</p>
+              </div>
+              <nav className="profile-tabs" aria-label="Profile sections">
+                <button
+                  className={`profile-tab${profileSection === 'account' ? ' active' : ''}`}
+                  onClick={() => setProfileSection('account')}
+                >
+                  Account
+                </button>
+                <button
+                  className={`profile-tab${profileSection === 'library' ? ' active' : ''}`}
+                  onClick={openLibrary}
+                >
+                  Library
+                </button>
+                <button
+                  className={`profile-tab${profileSection === 'applications' ? ' active' : ''}`}
+                  onClick={openApplications}
+                >
+                  Applications
+                </button>
+              </nav>
+            </header>
+            {profileSection === 'account' && (
+              <section className="profile-account">
+                <div className="profile-account-card">
+                  <div className="profile-card-heading">
+                    <h2>Account</h2>
+                    <p>Signed in as @{username}</p>
+                  </div>
+                  <div className="profile-setting">
+                    <div className="profile-setting-copy">
+                      <strong>Google account</strong>
+                      <span className="gmail-status">
+                        {gmailEmail ? `Connected as ${gmailEmail}` : 'Gmail is not connected'}
+                      </span>
+                      {gmailLastSync && (
+                        <span className="gmail-last-sync">
+                          Last sync: {formatGmailSyncTime(gmailLastSync)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="profile-setting-actions">
+                      <button
+                        className="gmail-connect-btn"
+                        onClick={handleConnectGmail}
+                        disabled={connectingGmail}
+                      >
+                        <GoogleIcon />
+                        {connectingGmail ? 'Connecting…' : gmailEmail ? 'Reconnect Gmail' : 'Connect Gmail'}
+                      </button>
+                      {gmailEmail && (
+                        <button
+                          className="gmail-sync-btn"
+                          onClick={handleSyncGmail}
+                          disabled={syncingGmail || connectingGmail}
+                        >
+                          {syncingGmail && <span className="gmail-sync-spinner" aria-hidden="true" />}
+                          {syncingGmail ? 'Syncing Gmail…' : 'Sync Gmail'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {gmailNotice.text && (
+                    <div className={`gmail-notice${gmailNotice.error ? ' error' : ''}`} role="status">
+                      {gmailNotice.text}
+                    </div>
+                  )}
+                  {accountNotice.text && (
+                    <div className={`gmail-notice${accountNotice.error ? ' error' : ''}`} role="status">
+                      {accountNotice.text}
+                    </div>
+                  )}
+                  <div className="profile-account-actions">
+                    <button className="logout-btn" onClick={handleLogout}>
+                      Log out
+                    </button>
+                    <button className="delete-btn" onClick={handleDeleteAccount}>
+                      <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
+                      Delete account
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+          </div>
+        )}
 
         {activeView === 'chat' ? (
           <>
@@ -938,6 +1024,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                   }
                   onResend={(content) => sendChat(content, false)}
                   onRetry={handleRetry}
+                  onChartLoad={scrollChatToBottom}
                 />
               ))}
             </div>
@@ -997,7 +1084,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
               </div>
             </div>
           </>
-        ) : activeView === 'library' ? (
+        ) : activeView === 'profile' && profileSection === 'library' ? (
           <div className="library-view">
             <div className="library-panel">
               <div className="library-header">
@@ -1078,7 +1165,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
               </div>
             </div>
           </div>
-        ) : (
+        ) : activeView === 'profile' && profileSection === 'applications' ? (
           <div className="applications-view">
             <div className="applications-panel">
               <div className="applications-header">
@@ -1333,7 +1420,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
               )}
             </div>
           </div>
-        )}
+        ) : null}
       </main>
     </div>
   );
@@ -1384,7 +1471,7 @@ function normalizeAssistantMessage(content, chartUrls = []) {
   };
 }
 
-function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
+function MessageRow({ message, continuedAssistant, onResend, onRetry, onChartLoad }) {
   if (message.role === 'user') {
     return (
       <div className="msg-row user">
@@ -1427,7 +1514,7 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry }) {
       >
         <div dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }} />
         {message.chartUrls?.map((url) => (
-          <GeneratedChart key={url} chartUrl={url} />
+          <GeneratedChart key={url} chartUrl={url} onLoad={onChartLoad} />
         ))}
         {message.sources?.length > 0 && <SourceChips sources={message.sources} />}
       </div>
@@ -1486,7 +1573,7 @@ function SourceChips({ sources }) {
   );
 }
 
-function GeneratedChart({ chartUrl }) {
+function GeneratedChart({ chartUrl, onLoad }) {
   const [chartError, setChartError] = useState('');
 
   useEffect(() => {
@@ -1501,6 +1588,7 @@ function GeneratedChart({ chartUrl }) {
         className="chat-chart"
         src={getChartImageUrl(chartUrl)}
         alt="Generated chart"
+        onLoad={onLoad}
         onError={() => setChartError('This chart is no longer available. Ask me to generate it again.')}
       />
     </div>
