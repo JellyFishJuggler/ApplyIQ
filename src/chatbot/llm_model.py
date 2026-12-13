@@ -27,7 +27,7 @@ import re
 import threading
 from typing import Any
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
 
@@ -70,6 +70,40 @@ class State(TypedDict):
     messages: Annotated[list, add_messages]
 
 
+_CHART_REQUEST_TERMS = re.compile(
+    r"\b(?:charts?|graphs?|plots?|visuali[sz]ations?)\b", re.IGNORECASE
+)
+_CHART_REQUEST_ACTIONS = re.compile(
+    r"\b(?:show|display|make|create|generate|draw|render|give|provide|"
+    r"dikha(?:o|na)?|bana(?:o|na)?|banake)\b",
+    re.IGNORECASE,
+)
+
+
+def _requests_chart(messages: list) -> bool:
+    human_message = next(
+        (message for message in reversed(messages) if isinstance(message, HumanMessage)),
+        None,
+    )
+    if human_message is None:
+        return False
+
+    content = human_message.content
+    if isinstance(content, list):
+        content = " ".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and isinstance(block.get("text"), str)
+        )
+    if not isinstance(content, str):
+        return False
+
+    return bool(
+        _CHART_REQUEST_TERMS.search(content)
+        and _CHART_REQUEST_ACTIONS.search(content)
+    )
+
+
 def getHistory(thread_id:str) -> list[dict]:
     
     config = {"configurable":{"thread_id":thread_id}}
@@ -102,6 +136,18 @@ def getHistory(thread_id:str) -> list[dict]:
 def chatResponse(state: State, config: RunnableConfig) -> dict:
     user_id = config['configurable']['user_id']
     user_memories = get_memory(user_id)
+    latest_user_index = next(
+        (
+            index
+            for index in range(len(state["messages"]) - 1, -1, -1)
+            if isinstance(state["messages"][index], HumanMessage)
+        ),
+        -1,
+    )
+    chart_already_called = any(
+        isinstance(message, ToolMessage) and message.name == "plotly"
+        for message in state["messages"][latest_user_index + 1 :]
+    )
 
     SYSTEM = f"""You are a career and interview preparation assistant.
 
@@ -122,6 +168,18 @@ Rules:
 - Never include markdown image tags like ![chart](/charts/...) or raw chart JSON in replies; the chart is rendered automatically."""
 
     result = llm.invoke([SystemMessage(content=SYSTEM)] + state["messages"])
+    if _requests_chart(state["messages"]) and not chart_already_called:
+        tool_calls = list(result.tool_calls)
+        if not any(tool_call["name"] == "plotly" for tool_call in tool_calls):
+            tool_calls.append(
+                {
+                    "name": "plotly",
+                    "args": {"charts": "bar", "group_by": "status"},
+                    "id": uuid4().hex,
+                    "type": "tool_call",
+                }
+            )
+            result = AIMessage(content=result.content, tool_calls=tool_calls)
     return {"messages": [result]} 
 
 graph_builder = StateGraph(State)
