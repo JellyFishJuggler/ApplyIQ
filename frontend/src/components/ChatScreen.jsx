@@ -36,11 +36,19 @@ const APPLICATION_STATUSES = [
   'To Be Sent',
   'In Progress',
 ];
-const APPLICATIONS_PER_PAGE = 6;
+const APPLICATIONS_PER_PAGE = 20;
 
 function newMessageId() {
   messageSequence += 1;
   return `msg-${Date.now()}-${messageSequence}`;
+}
+
+function applicationStatusClass(status) {
+  const slug = String(status || 'unknown')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `status-${slug}`;
 }
 
 export default function ChatScreen({ username, onSessionEnd }) {
@@ -71,6 +79,10 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const [deletingApplicationId, setDeletingApplicationId] = useState(null);
   const [applicationsPage, setApplicationsPage] = useState(1);
   const [expandedApplicationId, setExpandedApplicationId] = useState(null);
+  const [applicationsSearch, setApplicationsSearch] = useState('');
+  const [applicationsStatusFilter, setApplicationsStatusFilter] = useState('');
+  const [applicationsTrackFilter, setApplicationsTrackFilter] = useState('');
+  const [applicationsSourceFilter, setApplicationsSourceFilter] = useState('');
 
   const chatBoxRef = useRef(null);
   const inputRef = useRef(null);
@@ -79,18 +91,76 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const startedRef = useRef(false);
   const historyRequestRef = useRef(0);
 
-  const applicationsPageCount = Math.ceil(applications.length / APPLICATIONS_PER_PAGE);
-  const currentApplicationsPage = Math.min(applicationsPage, Math.max(1, applicationsPageCount));
-  const pagedApplications = applications.slice(
+  const applicationStatusOptions = [
+    ...APPLICATION_STATUSES.filter((status) =>
+      applications.some((application) => application.status === status),
+    ),
+    ...Array.from(
+      new Set(
+        applications
+          .map((application) => application.status)
+          .filter((status) => status && !APPLICATION_STATUSES.includes(status)),
+      ),
+    ),
+  ];
+  const applicationTrackOptions = Array.from(
+    new Set(applications.map((application) => application.role_track || 'Other')),
+  ).sort();
+  const applicationSourceOptions = Array.from(
+    new Set(applications.map((application) => application.source || 'Other')),
+  ).sort();
+
+  const applicationsQuery = applicationsSearch.trim().toLowerCase();
+  const filteredApplications = applications.filter((application) => {
+    if (applicationsQuery) {
+      const searchable = `${application.company || ''} ${application.role || ''} ${application.notes || ''}`.toLowerCase();
+      if (!searchable.includes(applicationsQuery)) return false;
+    }
+    if (applicationsStatusFilter && application.status !== applicationsStatusFilter) {
+      return false;
+    }
+    if (
+      applicationsTrackFilter &&
+      (application.role_track || 'Other') !== applicationsTrackFilter
+    ) {
+      return false;
+    }
+    if (
+      applicationsSourceFilter &&
+      (application.source || 'Other') !== applicationsSourceFilter
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const applicationsPageCount = Math.max(
+    1,
+    Math.ceil(filteredApplications.length / APPLICATIONS_PER_PAGE),
+  );
+  const currentApplicationsPage = Math.min(applicationsPage, applicationsPageCount);
+  const pagedApplications = filteredApplications.slice(
     (currentApplicationsPage - 1) * APPLICATIONS_PER_PAGE,
     currentApplicationsPage * APPLICATIONS_PER_PAGE,
   );
 
   useEffect(() => {
+    setApplicationsPage(1);
+  }, [
+    applicationsSearch,
+    applicationsStatusFilter,
+    applicationsTrackFilter,
+    applicationsSourceFilter,
+  ]);
+
+  useEffect(() => {
     setApplicationsPage((page) =>
-      Math.min(page, Math.max(1, Math.ceil(applications.length / APPLICATIONS_PER_PAGE))),
+      Math.min(
+        page,
+        Math.max(1, Math.ceil(filteredApplications.length / APPLICATIONS_PER_PAGE)),
+      ),
     );
-  }, [applications.length]);
+  }, [filteredApplications.length]);
 
   useEffect(() => {
     // Guard against StrictMode's development-only double effect.
@@ -310,6 +380,42 @@ export default function ChatScreen({ username, onSessionEnd }) {
     setActiveView('applications');
     setSidebarOpen(false);
     loadApplications();
+  }
+
+  function exportApplicationsCsv() {
+    const header = [
+      'Company',
+      'Role',
+      'Track',
+      'Status',
+      'Source',
+      'Applied Date',
+      'Notes',
+      'Job Link',
+    ];
+    const rows = filteredApplications.map((application) => [
+      application.company || '',
+      application.role || '',
+      application.role_track || '',
+      application.status || '',
+      application.source || '',
+      application.date_applied || '',
+      application.notes || '',
+      application.job_url || '',
+    ]);
+    const escapeCsv = (value) => `"${String(value).replace(/"/g, '""')}"`;
+    const csv = [header, ...rows]
+      .map((row) => row.map(escapeCsv).join(','))
+      .join('\r\n');
+    const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = `applications-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(downloadUrl);
   }
 
   async function handleApplicationStatusChange(application, status) {
@@ -535,7 +641,12 @@ export default function ChatScreen({ username, onSessionEnd }) {
         role: 'ai',
         ...normalizeAssistantMessage(
           responseData.AIMessage,
-          responseData.chart_urls?.length ? responseData.chart_urls : collectedCharts,
+          [
+            ...new Set([
+              ...(Array.isArray(responseData.chart_urls) ? responseData.chart_urls : []),
+              ...collectedCharts,
+            ]),
+          ],
         ),
         sources: Array.isArray(responseData.sources) ? responseData.sources : collectedSources,
       });
@@ -968,13 +1079,14 @@ export default function ChatScreen({ username, onSessionEnd }) {
             </div>
           </div>
         ) : (
-          <div className="library-view">
-            <div className="library-panel">
-              <div className="library-header">
+          <div className="applications-view">
+            <div className="applications-panel">
+              <div className="applications-header">
                 <div>
                   <div className="library-title">Applications</div>
                   <div className="library-subtitle">
-                    Your tracked job applications. Change a status inline or remove an entry.
+                    {applications.length} tracked applications. Filter the view, update a status
+                    inline, or export what you see.
                   </div>
                 </div>
                 <div className="library-header-buttons">
@@ -1002,111 +1114,222 @@ export default function ChatScreen({ username, onSessionEnd }) {
               ) : applications.length === 0 ? (
                 <div className="library-empty">No job applications tracked yet.</div>
               ) : (
-                <ul className="applications-list">
-                  {pagedApplications.map((application) => (
-                    <li key={application.id} className="application-card">
-                      <div className="application-card-heading">
-                        <div className="application-main">
-                          <div className="application-company">{application.company || 'Untitled'}</div>
-                          <div className="application-role">{application.role || 'Role not set'}</div>
-                        </div>
-                        <div className="application-actions">
-                          <select
-                            className="application-status"
-                            value={application.status}
-                            onChange={(event) =>
-                              handleApplicationStatusChange(application, event.target.value)
-                            }
-                            disabled={savingApplicationId === application.id}
-                            aria-label={`Status for ${application.company || 'application'}`}
-                          >
-                            {!APPLICATION_STATUSES.includes(application.status) && (
-                              <option value={application.status}>{application.status}</option>
-                            )}
-                            {APPLICATION_STATUSES.map((status) => (
-                              <option key={status} value={status}>
-                                {status}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            className="application-delete-btn"
-                            onClick={() => handleDeleteApplication(application)}
-                            disabled={deletingApplicationId === application.id}
-                            aria-label={`${deletingApplicationId === application.id ? 'Deleting' : 'Delete'} ${application.company || 'application'}`}
-                            title={`${deletingApplicationId === application.id ? 'Deleting' : 'Delete'} ${application.company || 'application'}`}
-                          >
-                            <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
-                          </button>
-                        </div>
-                      </div>
-                      <div className="application-meta">
-                        <span>{application.role_track || 'Other'}</span>
-                        <span>{application.source || 'Other'}</span>
-                        <span>{application.date_applied || 'No date'}</span>
-                      </div>
-                      {application.job_url && (
-                        <a
-                          className="application-link"
-                          href={application.job_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Job link
-                        </a>
-                      )}
-                      {application.notes && (
-                        <div className="application-notes-wrap">
-                          <div
-                            className={`application-notes${expandedApplicationId === application.id ? ' expanded' : ''}`}
-                          >
-                            {application.notes}
-                          </div>
-                          {application.notes.length > 240 && (
-                            <button
-                              type="button"
-                              className="application-expand-btn"
-                              aria-expanded={expandedApplicationId === application.id}
-                              onClick={() =>
-                                setExpandedApplicationId((id) =>
-                                  id === application.id ? null : application.id,
-                                )
-                              }
-                            >
-                              {expandedApplicationId === application.id ? 'Show less' : 'Show more'}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {applications.length > APPLICATIONS_PER_PAGE && (
-                <nav className="applications-pagination" aria-label="Application pages">
-                  <button
-                    type="button"
-                    className="application-page-btn"
-                    onClick={() => setApplicationsPage((page) => Math.max(1, page - 1))}
-                    disabled={currentApplicationsPage === 1}
-                  >
-                    Previous
-                  </button>
-                  <span aria-live="polite">
-                    Page {currentApplicationsPage} of {applicationsPageCount}
-                  </span>
-                  <button
-                    type="button"
-                    className="application-page-btn"
-                    onClick={() =>
-                      setApplicationsPage((page) => Math.min(applicationsPageCount, page + 1))
-                    }
-                    disabled={currentApplicationsPage === applicationsPageCount}
-                  >
-                    Next
-                  </button>
-                </nav>
+                <>
+                  <div className="applications-toolbar">
+                    <input
+                      type="search"
+                      className="applications-search"
+                      placeholder="Search company, role, or notes…"
+                      value={applicationsSearch}
+                      onChange={(event) => setApplicationsSearch(event.target.value)}
+                      aria-label="Search applications"
+                    />
+                    <select
+                      className="applications-filter"
+                      value={applicationsStatusFilter}
+                      onChange={(event) => setApplicationsStatusFilter(event.target.value)}
+                      aria-label="Filter by status"
+                    >
+                      <option value="">All statuses</option>
+                      {applicationStatusOptions.map((status) => (
+                        <option key={status} value={status}>
+                          {status}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="applications-filter"
+                      value={applicationsTrackFilter}
+                      onChange={(event) => setApplicationsTrackFilter(event.target.value)}
+                      aria-label="Filter by role track"
+                    >
+                      <option value="">All tracks</option>
+                      {applicationTrackOptions.map((track) => (
+                        <option key={track} value={track}>
+                          {track}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="applications-filter"
+                      value={applicationsSourceFilter}
+                      onChange={(event) => setApplicationsSourceFilter(event.target.value)}
+                      aria-label="Filter by source"
+                    >
+                      <option value="">All sources</option>
+                      {applicationSourceOptions.map((source) => (
+                        <option key={source} value={source}>
+                          {source}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="applications-count" aria-live="polite">
+                      {filteredApplications.length} / {applications.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="applications-export-btn"
+                      onClick={exportApplicationsCsv}
+                      disabled={filteredApplications.length === 0}
+                    >
+                      Export CSV
+                    </button>
+                  </div>
+
+                  {filteredApplications.length === 0 ? (
+                    <div className="library-empty">No applications match these filters.</div>
+                  ) : (
+                    <div className="applications-table-wrap">
+                      <table className="applications-table">
+                        <thead>
+                          <tr>
+                            <th>Company</th>
+                            <th>Role</th>
+                            <th>Track</th>
+                            <th>Status</th>
+                            <th>Source</th>
+                            <th>Applied</th>
+                            <th>Notes</th>
+                            <th>Link</th>
+                            <th aria-label="Actions" />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pagedApplications.map((application) => {
+                            const notesExpanded = expandedApplicationId === application.id;
+                            return (
+                              <tr key={application.id}>
+                                <td className="cell-company" title={application.company || 'Untitled'}>
+                                  {application.company || 'Untitled'}
+                                </td>
+                                <td className="cell-role" title={application.role || ''}>
+                                  {application.role || '—'}
+                                </td>
+                                <td>
+                                  <span className="applications-chip">
+                                    {application.role_track || 'Other'}
+                                  </span>
+                                </td>
+                                <td>
+                                  <select
+                                    className={`application-status ${applicationStatusClass(application.status)}`}
+                                    value={application.status || ''}
+                                    onChange={(event) =>
+                                      handleApplicationStatusChange(
+                                        application,
+                                        event.target.value,
+                                      )
+                                    }
+                                    disabled={savingApplicationId === application.id}
+                                    aria-label={`Status for ${application.company || 'application'}`}
+                                  >
+                                    {!APPLICATION_STATUSES.includes(application.status) && (
+                                      <option value={application.status || ''}>
+                                        {application.status || 'Unknown'}
+                                      </option>
+                                    )}
+                                    {APPLICATION_STATUSES.map((status) => (
+                                      <option key={status} value={status}>
+                                        {status}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td>
+                                  <span className="applications-chip">
+                                    {application.source || 'Other'}
+                                  </span>
+                                </td>
+                                <td className="cell-date">
+                                  {application.date_applied || '—'}
+                                </td>
+                                <td className={`applications-notes${notesExpanded ? ' expanded' : ''}`}>
+                                  <button
+                                    type="button"
+                                    className="applications-notes-btn"
+                                    onClick={() =>
+                                      setExpandedApplicationId((id) =>
+                                        id === application.id ? null : application.id,
+                                      )
+                                    }
+                                    title={
+                                      notesExpanded
+                                        ? 'Click to collapse notes'
+                                        : application.notes || 'No notes'
+                                    }
+                                    disabled={!application.notes}
+                                    aria-expanded={notesExpanded}
+                                  >
+                                    {application.notes || '—'}
+                                  </button>
+                                </td>
+                                <td className="cell-link">
+                                  {application.job_url ? (
+                                    <a
+                                      href={application.job_url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      Open
+                                    </a>
+                                  ) : (
+                                    <span className="applications-muted">—</span>
+                                  )}
+                                </td>
+                                <td className="cell-actions">
+                                  <button
+                                    type="button"
+                                    className="application-delete-btn"
+                                    onClick={() => handleDeleteApplication(application)}
+                                    disabled={deletingApplicationId === application.id}
+                                    aria-label={`${deletingApplicationId === application.id ? 'Deleting' : 'Delete'} ${application.company || 'application'}`}
+                                    title={`${deletingApplicationId === application.id ? 'Deleting' : 'Delete'} ${application.company || 'application'}`}
+                                  >
+                                    <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {filteredApplications.length > 0 && (
+                    <nav className="applications-pagination" aria-label="Application pages">
+                      <button
+                        type="button"
+                        className="application-page-btn"
+                        onClick={() => setApplicationsPage((page) => Math.max(1, page - 1))}
+                        disabled={currentApplicationsPage === 1}
+                      >
+                        Previous
+                      </button>
+                      <span aria-live="polite">
+                        Page {currentApplicationsPage} of {applicationsPageCount} · Showing{' '}
+                        {(currentApplicationsPage - 1) * APPLICATIONS_PER_PAGE + 1}–
+                        {Math.min(
+                          currentApplicationsPage * APPLICATIONS_PER_PAGE,
+                          filteredApplications.length,
+                        )}{' '}
+                        of {filteredApplications.length}
+                      </span>
+                      <button
+                        type="button"
+                        className="application-page-btn"
+                        onClick={() =>
+                          setApplicationsPage((page) =>
+                            Math.min(applicationsPageCount, page + 1),
+                          )
+                        }
+                        disabled={currentApplicationsPage === applicationsPageCount}
+                      >
+                        Next
+                      </button>
+                    </nav>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1266,15 +1489,20 @@ function SourceChips({ sources }) {
 function GeneratedChart({ chartUrl }) {
   const [chartError, setChartError] = useState('');
 
+  useEffect(() => {
+    setChartError('');
+  }, [chartUrl]);
+
+  if (chartError) return <div className="chat-chart-notice">{chartError}</div>;
+
   return (
-    <div>
+    <div className="chat-chart-wrap">
       <img
         className="chat-chart"
         src={getChartImageUrl(chartUrl)}
         alt="Generated chart"
         onError={() => setChartError('This chart is no longer available. Ask me to generate it again.')}
       />
-      {chartError && <div className="chat-chart-notice">{chartError}</div>}
     </div>
   );
 }
