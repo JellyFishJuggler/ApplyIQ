@@ -1,7 +1,7 @@
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg_pool import ConnectionPool
 
-from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage, RemoveMessage
 from langchain.agents import create_agent
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
@@ -68,6 +68,7 @@ memory.setup()
 class State(TypedDict):
     """Messages have the type of list. The add_messages function in the annotation defines how this state should be updated. (in our case it appends messages to the list rather than overwriting them)"""
     messages: Annotated[list, add_messages]
+    thread_summary: Optional[str]
 
 
 _CHART_REQUEST_TERMS = re.compile(
@@ -136,6 +137,39 @@ def getHistory(thread_id:str) -> list[dict]:
 def chatResponse(state: State, config: RunnableConfig) -> dict:
     user_id = config['configurable']['user_id']
     user_memories = get_memory(user_id)
+    messages = state["messages"]
+    human_count = sum(isinstance(message, HumanMessage) for message in messages)
+    thread_summary = state.get("thread_summary")
+
+    if human_count >= 20 and not thread_summary:
+        older_messages = messages[:-8]
+        summary_text = "\n".join(
+            f"{'User' if isinstance(message, HumanMessage) else 'Assistant'}: "
+            f"{_sanitize_content(getattr(message, 'content', ''))}"
+            for message in older_messages
+        )[:12_000]
+        try:
+            summary_result = llm.invoke(
+                [
+                    SystemMessage(
+                        content="Create a compact career assistant conversation summary. "
+                        "Preserve names, roles, job applications, interview dates, "
+                        "preferences, constraints, decisions, and unresolved requests."
+                    ),
+                    HumanMessage(content=summary_text),
+                ]
+            )
+            thread_summary = extract_text(summary_result.content).strip()
+        except Exception as exc:
+            print(f"[CHECKPOINT WARN] Could not summarize thread: {exc}")
+            thread_summary = None
+
+    context_messages = messages[-10:]
+    summary_header = (
+        f"\n\nRolling conversation summary:\n{thread_summary}"
+        if thread_summary
+        else ""
+    )
     latest_user_index = next(
         (
             index
@@ -166,8 +200,9 @@ Rules:
 - If not sure about any question related to job application database do not suggest the use to look into the databse itself and use tools or commands to retrieve/update the information. Instead, inform that you have saved it in your memory and will retrieve it for them when they ask for it.
 - Use the tavily search engine tool for any web search queries. Do not provide any web search results without using the tool.
 - Never include markdown image tags like ![chart](/charts/...) or raw chart JSON in replies; the chart is rendered automatically."""
+    SYSTEM += summary_header
 
-    result = llm.invoke([SystemMessage(content=SYSTEM)] + state["messages"])
+    result = llm.invoke([SystemMessage(content=SYSTEM)] + context_messages)
     if _requests_chart(state["messages"]) and not chart_already_called:
         tool_calls = list(result.tool_calls)
         if not any(tool_call["name"] == "plotly" for tool_call in tool_calls):
@@ -180,7 +215,10 @@ Rules:
                 }
             )
             result = AIMessage(content=result.content, tool_calls=tool_calls)
-    return {"messages": [result]} 
+    return {
+        "messages": [result],
+        **({"thread_summary": thread_summary} if thread_summary else {}),
+    }
 
 graph_builder = StateGraph(State)
 graph_builder.add_node("llmchatbot", chatResponse)
@@ -192,6 +230,148 @@ graph_builder.add_edge(START, "llmchatbot")
 # graph_builder.add_edge("llmchatbot", END)
 
 graph = graph_builder.compile(checkpointer=memory)
+
+
+def prune_thread_checkpoints(thread_id: str, keep: int = 2) -> None:
+    """Keep only the latest checkpoints for a thread."""
+    if keep < 1:
+        return
+    try:
+        with connection.connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT checkpoint_id, checkpoint_ns
+                    FROM checkpoints
+                    WHERE thread_id = %s
+                    ORDER BY checkpoint_id DESC
+                    LIMIT %s
+                    """,
+                    (thread_id, keep),
+                )
+                retained = cursor.fetchall()
+                if not retained:
+                    return
+
+                retained_ids = [row[0] for row in retained]
+                retained_namespaces = list({row[1] or "" for row in retained})
+                if retained_ids:
+                    placeholders = ", ".join(["%s"] * len(retained_ids))
+                    cursor.execute(
+                        f"DELETE FROM checkpoint_writes "
+                        f"WHERE thread_id = %s AND checkpoint_id NOT IN ({placeholders})",
+                        (thread_id, *retained_ids),
+                    )
+                if retained_namespaces:
+                    placeholders = ", ".join(["%s"] * len(retained_namespaces))
+                    cursor.execute(
+                        f"DELETE FROM checkpoint_blobs "
+                        f"WHERE thread_id = %s "
+                        f"AND COALESCE(checkpoint_ns, '') NOT IN ({placeholders})",
+                        (thread_id, *retained_namespaces),
+                    )
+                placeholders = ", ".join(["%s"] * len(retained_ids))
+                cursor.execute(
+                    f"DELETE FROM checkpoints "
+                    f"WHERE thread_id = %s AND checkpoint_id NOT IN ({placeholders})",
+                    (thread_id, *retained_ids),
+                )
+    except Exception as exc:
+        print(f"[CHECKPOINT WARN] Could not prune thread {thread_id}: {exc}")
+
+
+def delete_thread_checkpoints(thread_id: str) -> None:
+    """Delete every LangGraph checkpoint row belonging to a thread."""
+    try:
+        memory.delete_thread(thread_id)
+    except Exception as exc:
+        print(f"[CHECKPOINT WARN] PostgresSaver delete failed for {thread_id}: {exc}")
+
+    try:
+        with connection.connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM checkpoint_writes WHERE thread_id = %s", (thread_id,)
+                )
+                cursor.execute(
+                    "DELETE FROM checkpoint_blobs WHERE thread_id = %s", (thread_id,)
+                )
+                cursor.execute(
+                    "DELETE FROM checkpoints WHERE thread_id = %s", (thread_id,)
+                )
+    except Exception as exc:
+        print(f"[CHECKPOINT WARN] Direct delete failed for {thread_id}: {exc}")
+
+
+def _sanitize_content(content: Any) -> str:
+    if isinstance(content, str):
+        if len(content) > 20_000:
+            return content[:20_000] + "\n[content truncated]"
+        return content
+    if isinstance(content, list):
+        text_parts = []
+        for block in content:
+            if isinstance(block, dict):
+                if block.get("type") == "text" and isinstance(block.get("text"), str):
+                    text_parts.append(block["text"])
+            else:
+                text_parts.append(str(block))
+        return "\n".join(text_parts).strip() or "[image attachment]"
+    if isinstance(content, dict):
+        return str(content.get("text", "[structured attachment]"))[:20_000]
+    return str(content)[:20_000]
+
+
+def sanitize_thread_checkpoints(thread_id: str) -> None:
+    """Replace large or base64-heavy message content in the latest checkpoint."""
+    try:
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = graph.get_state(config)
+        messages = snapshot.values.get("messages", []) if snapshot.values else []
+        if not messages:
+            return
+
+        removals = []
+        replacements = []
+        for message in messages:
+            content = getattr(message, "content", None)
+            if isinstance(content, list) and any(
+                isinstance(block, dict)
+                and (
+                    block.get("type") in {"image_url", "image"}
+                    or "image_url" in block
+                    or str(block.get("url", "")).startswith("data:")
+                )
+                for block in content
+            ):
+                removals.append(RemoveMessage(id=message.id))
+                replacements.append(
+                    HumanMessage(id=message.id, content=_sanitize_content(content))
+                )
+            elif isinstance(content, str) and len(content) > 20_000:
+                removals.append(RemoveMessage(id=message.id))
+                if isinstance(message, HumanMessage):
+                    replacements.append(
+                        HumanMessage(id=message.id, content=_sanitize_content(content))
+                    )
+                elif isinstance(message, AIMessage):
+                    replacements.append(
+                        AIMessage(id=message.id, content=_sanitize_content(content))
+                    )
+                elif isinstance(message, ToolMessage):
+                    replacements.append(
+                        ToolMessage(
+                            id=message.id,
+                            content=_sanitize_content(content),
+                            tool_call_id=message.tool_call_id,
+                            name=message.name,
+                        )
+                    )
+
+        if removals:
+            graph.update_state(config, {"messages": removals + replacements})
+    except Exception as exc:
+        print(f"[CHECKPOINT WARN] Could not sanitize thread {thread_id}: {exc}")
 
 def extract_text(content) -> str:
     if isinstance(content, str):
@@ -364,6 +544,7 @@ def _invoke_chat_graph(
     filename: Optional[str],
     chatGraph,
     callbacks: Optional[list[BaseCallbackHandler]] = None,
+    fallback_messages: Optional[list[dict]] = None,
 ):
     config = {
         "configurable": {"thread_id": thread_id, "user_id": user_id},
@@ -371,11 +552,28 @@ def _invoke_chat_graph(
     }
     if callbacks:
         config["callbacks"] = callbacks
+    if fallback_messages:
+        try:
+            snapshot = chatGraph.get_state(config)
+            if not snapshot.values or not snapshot.values.get("messages"):
+                hydrated = []
+                for cached in fallback_messages[-10:]:
+                    content = str(cached.get("content", "")).strip()
+                    if not content:
+                        continue
+                    if cached.get("role") == "assistant":
+                        hydrated.append(AIMessage(content=_sanitize_content(content)))
+                    else:
+                        hydrated.append(HumanMessage(content=_sanitize_content(content)))
+                if hydrated:
+                    chatGraph.update_state(config, {"messages": hydrated})
+        except Exception as exc:
+            print(f"[CHECKPOINT WARN] Could not hydrate thread {thread_id}: {exc}")
     message_content = _build_message_content(human_message, file_byte, mime_byte, filename)
     return chatGraph.invoke({"messages": [HumanMessage(content=message_content)]}, config=config)
 
 
-def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', file_byte: Optional[bytes] = None, mime_byte: Optional[str] = None, filename: Optional[str] = None, chatGraph: StateGraph = graph):
+def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', file_byte: Optional[bytes] = None, mime_byte: Optional[str] = None, filename: Optional[str] = None, chatGraph: StateGraph = graph, fallback_messages: Optional[list[dict]] = None):
     response = _invoke_chat_graph(
         _humanMessage,
         user_id,
@@ -384,7 +582,10 @@ def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_u
         mime_byte,
         filename,
         chatGraph,
+        fallback_messages=fallback_messages,
     )
+    sanitize_thread_checkpoints(thread_id)
+    prune_thread_checkpoints(thread_id)
     return _response_details(response["messages"])
 
 
@@ -396,6 +597,7 @@ async def _streamResponseChatBot(
     mime_byte: Optional[str] = None,
     filename: Optional[str] = None,
     chatGraph=graph,
+    fallback_messages: Optional[list[dict]] = None,
 ):
     loop = asyncio.get_running_loop()
     event_queue = asyncio.Queue()
@@ -403,7 +605,7 @@ async def _streamResponseChatBot(
 
     def invoke_graph():
         try:
-            return _invoke_chat_graph(
+            result = _invoke_chat_graph(
                 human_message,
                 user_id,
                 thread_id,
@@ -412,7 +614,11 @@ async def _streamResponseChatBot(
                 filename,
                 chatGraph,
                 [callback_handler],
+                fallback_messages=fallback_messages,
             )
+            sanitize_thread_checkpoints(thread_id)
+            prune_thread_checkpoints(thread_id)
+            return result
         finally:
             loop.call_soon_threadsafe(event_queue.put_nowait, None)
 

@@ -16,10 +16,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from chatbot.model import User, ChatThread, ProcessedEmail, ApplicationUpdate
 from chatbot.llm_model import _responseChatBot, _streamResponseChatBot, getHistory, extract_text
-from src.chatbot.memory import extract_and_save_memory
+from src.chatbot.memory import extract_and_save_memory, extract_conversation_memories
 from src.chatbot.llm.rag import ingest_text
 
-from chatbot.llm_model import delete_user_checkpoints as chat_db
+from chatbot.llm_model import delete_thread_checkpoints, delete_user_checkpoints as chat_db
 from chatbot.llm.tools import delete_user_jobs as tool_db
 from chatbot.llm.tools import CHARTS_DIR, upsert_job_application
 from chatbot.llm.tools import JobApplication
@@ -45,6 +45,7 @@ import json
 import time
 import asyncio
 from contextlib import asynccontextmanager
+import threading
 
 import httpx
 
@@ -832,6 +833,11 @@ async def chat(
     if not display_text and filename:
         display_text = f"[Attached: {filename}]"
 
+    thread = (
+        database.query(ChatThread)
+        .filter(ChatThread.thread_id == thread_id, ChatThread.user_id == currentUser)
+        .first()
+    )
     response_text, chart_urls = _responseChatBot(
         _humanMessage=display_text,
         user_id=currentUser,
@@ -839,13 +845,9 @@ async def chat(
         file_byte=file_byte,
         mime_byte=mime_byte,
         filename=filename,
+        fallback_messages=(thread.messages if thread else None),
     )
 
-    thread = (
-        database.query(ChatThread)
-        .filter(ChatThread.thread_id == thread_id, ChatThread.user_id == currentUser)
-        .first()
-    )
     if thread:
         if thread.title == "New Chat":
             thread.title = display_text[:40]
@@ -856,7 +858,17 @@ async def chat(
             attachment_name = "Image" if mime_byte and mime_byte.startswith("image/") else filename
 
         thread.messages = list(thread.messages or []) + [{"role": "user", "content": display_text, "attachmentName": attachment_name}, {"role": "assistant", "content": response_text, "attachmentName": "", "chart_urls": chart_urls}]
+        thread.messages = thread.messages[-80:]
     database.commit()
+    conversation_messages = list(thread.messages or []) if thread else [
+        {"role": "user", "content": display_text},
+        {"role": "assistant", "content": response_text},
+    ]
+    threading.Thread(
+        target=extract_conversation_memories,
+        args=(currentUser, conversation_messages),
+        daemon=True,
+    ).start()
 
     return {
         "username": currentUser,
@@ -887,6 +899,13 @@ async def chat_stream(
     if not display_text and not file_byte:
         raise HTTPException(status_code=400, detail="No message or file provided.")
 
+    thread = (
+        database.query(ChatThread)
+        .filter(ChatThread.thread_id == thread_id, ChatThread.user_id == currentUser)
+        .first()
+    )
+    fallback_messages = thread.messages if thread else None
+
     async def stream_events():
         sources = []
         chart_urls = []
@@ -898,6 +917,7 @@ async def chat_stream(
                 file_byte=file_byte,
                 mime_byte=mime_byte,
                 filename=filename,
+                fallback_messages=fallback_messages,
             ):
                 if event["type"] == "tool_end":
                     known_urls = {source["url"] for source in sources}
@@ -951,7 +971,14 @@ async def chat_stream(
                                 "sources": sources,
                             },
                         ]
+                        thread.messages = thread.messages[-80:]
                     database.commit()
+                    if thread:
+                        threading.Thread(
+                            target=extract_conversation_memories,
+                            args=(currentUser, list(thread.messages or [])),
+                            daemon=True,
+                        ).start()
                     event.update(
                         {
                             "username": currentUser,
@@ -1165,7 +1192,7 @@ def _deleteThread(thread_id: str, database: Session = Depends(get_db), currentUs
     if not thread:
         raise HTTPException(status_code=404, detail="Chat not found.")
 
-    chat_db([thread_id])
+    delete_thread_checkpoints(thread_id)
     database.delete(thread)
     database.commit()
 
@@ -1504,26 +1531,6 @@ def sync_gmail(currentUser: str = Depends(get_current_user), database: Session =
         "remaining": remaining_count,
     }
 
-
-@app.delete("/threads/{thread_id}")
-def delete_thread(thread_id: str, currentUser: str = Depends(get_current_user), database: Session = Depends(get_db)):
-    thread = (
-        database.query(ChatThread)
-        .filter(ChatThread.thread_id == thread_id, ChatThread.user_id == currentUser)
-        .first()
-    )
-
-    if not thread:
-        raise HTTPException(status_code=404, detail="Chat thread not found.")
-
-    database.delete(thread)
-
-    database.execute(text("DELETE FROM checkpoint_writes WHERE thread_id = :tid"), {"tid": thread_id})
-    database.execute(text("DELETE FROM checkpoint_blobs WHERE thread_id = :tid"), {"tid": thread_id})
-    database.execute(text("DELETE FROM checkpoints WHERE thread_id = :tid"), {"tid": thread_id})
-
-    database.commit()
-    return {"status": "deleted", "thread_id": thread_id}
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):

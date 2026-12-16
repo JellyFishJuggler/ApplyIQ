@@ -104,3 +104,57 @@ def delete_user_memories(user_id: str):
             UserMemory.user_id == user_id.strip()
         ).delete()
         conn.commit()
+
+
+def extract_conversation_memories(user_id: str, messages: list[dict]) -> None:
+    """Best-effort extraction of durable career facts after a chat turn."""
+    recent = messages[-12:]
+    if len(recent) < 2:
+        return
+
+    conversation = "\n".join(
+        f"{message.get('role', 'unknown')}: {str(message.get('content', ''))[:3000]}"
+        for message in recent
+    )
+    system_prompt = (
+        "Extract only durable career facts that would remain useful in later chats. "
+        "Include target roles, career preferences and constraints, important interview "
+        "dates, and application status updates. Ignore transient questions, temporary "
+        "tasks, and generic chat. Output JSON as a list of objects with category and "
+        "fact fields. Return [] if no durable facts are present."
+    )
+    try:
+        response = llm.invoke(
+            [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=conversation),
+            ]
+        )
+        content_value = response.content
+        if isinstance(content_value, list):
+            content = "".join(
+                block.get("text", "") if isinstance(block, dict) else str(block)
+                for block in content_value
+            ).strip()
+        else:
+            content = str(content_value).strip()
+        if content.startswith("```"):
+            content = content.strip("`")
+            if content.startswith("json"):
+                content = content[4:].strip()
+        import json
+
+        facts = json.loads(content)
+    except Exception as exc:
+        print(f"[MEMORY WARN] Conversation extraction failed: {exc}")
+        return
+
+    if not isinstance(facts, list):
+        return
+    for item in facts[:10]:
+        if not isinstance(item, dict):
+            continue
+        fact = str(item.get("fact", "")).strip()
+        category = str(item.get("category", "career")).strip() or "career"
+        if fact:
+            add_memory(user_id=user_id, fact=fact, category=category[:64])
