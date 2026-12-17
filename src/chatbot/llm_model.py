@@ -105,6 +105,78 @@ def _requests_chart(messages: list) -> bool:
     )
 
 
+def _sanitize_context_messages(messages: list) -> list:
+    """Return a Gemini-safe message window.
+
+    Gemini requires that an assistant turn with tool/function calls comes
+    immediately after a user turn or after a function response turn, and that
+    each tool response corresponds to a preceding tool call in the same turn.
+    Slicing history can orphan these messages, so we trim to a valid sequence.
+    """
+    sanitized = list(messages)
+
+    # Drop leading messages that cannot validly start the context.
+    # A ToolMessage needs a preceding AI tool-call message; an AI tool-call
+    # message needs a preceding user/tool-response turn (not SystemMessage).
+    while sanitized:
+        first = sanitized[0]
+        if isinstance(first, ToolMessage):
+            sanitized.pop(0)
+            continue
+        if isinstance(first, AIMessage) and getattr(first, "tool_calls", None):
+            sanitized.pop(0)
+            continue
+        break
+
+    # Remove orphaned tool-call groups and orphaned tool responses.
+    result: list = []
+    i = 0
+    while i < len(sanitized):
+        msg = sanitized[i]
+        if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+            tool_call_ids = set()
+            for tc in (msg.tool_calls or []):
+                tc_id = tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", None)
+                if tc_id:
+                    tool_call_ids.add(tc_id)
+            # Collect contiguous following tool messages that belong to this call.
+            j = i + 1
+            matched_ids: set[str] = set()
+            while j < len(sanitized) and isinstance(sanitized[j], ToolMessage):
+                tc_id = getattr(sanitized[j], "tool_call_id", None)
+                if tc_id in tool_call_ids:
+                    matched_ids.add(tc_id)
+                j += 1
+            # Keep the group only if all tool calls have responses.
+            if tool_call_ids and tool_call_ids == matched_ids:
+                result.extend(sanitized[i:j])
+                i = j
+                continue
+            # Incomplete group: drop the AI tool-call message and its partial tool messages.
+            i = j
+            continue
+
+        if isinstance(msg, ToolMessage):
+            # Orphan tool response (no matching preceding tool-call group kept).
+            i += 1
+            continue
+
+        result.append(msg)
+        i += 1
+
+    # Gemini also rejects an AI tool-call message if it ends up last? No, but
+    # in our graph this shouldn't happen. Still, ensure we don't end on a
+    # dangling tool-call AI message without responses.
+    while result:
+        last = result[-1]
+        if isinstance(last, AIMessage) and getattr(last, "tool_calls", None):
+            result.pop()
+            continue
+        break
+
+    return result
+
+
 def getHistory(thread_id:str) -> list[dict]:
     
     config = {"configurable":{"thread_id":thread_id}}
@@ -164,7 +236,7 @@ def chatResponse(state: State, config: RunnableConfig) -> dict:
             print(f"[CHECKPOINT WARN] Could not summarize thread: {exc}")
             thread_summary = None
 
-    context_messages = messages[-10:]
+    context_messages = _sanitize_context_messages(messages[-10:])
     summary_header = (
         f"\n\nRolling conversation summary:\n{thread_summary}"
         if thread_summary
