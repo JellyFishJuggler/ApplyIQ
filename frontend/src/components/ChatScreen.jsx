@@ -1199,7 +1199,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             <div className="applications-panel">
               <div className="applications-header">
                 <div>
-                  <div className="library-title">Applications</div>
+                  <div className="library-title serif-accent">Your <em>applications</em></div>
                   <div className="library-subtitle">
                     {applications.length} tracked applications. Filter the view, update a status
                     inline, or export what you see.
