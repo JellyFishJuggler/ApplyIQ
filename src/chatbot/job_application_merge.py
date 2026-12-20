@@ -1,5 +1,7 @@
 import re
 
+from src.chatbot.date_utils import normalize_tracker_date
+
 
 _COMPANY_SUFFIXES = {
     "india",
@@ -44,6 +46,51 @@ def companies_match(left: str, right: str) -> bool:
             or normalized_right in normalized_left
         )
     )
+
+
+def application_matches_delete_filters(
+    *,
+    company: str,
+    role: str,
+    role_track: str,
+    status: str,
+    source: str,
+    date_applied: str | None,
+    updated_at: str | None,
+    filters: dict[str, str],
+) -> bool:
+    if filters.get("company") and not companies_match(company or "", filters["company"]):
+        return False
+    if filters.get("role") and (role or "").casefold().strip() != filters["role"].casefold():
+        return False
+    values = {
+        "role_track": role_track,
+        "status": status,
+        "source": source,
+    }
+    for field, value in values.items():
+        if filters.get(field) and (value or "").casefold().strip() != filters[field].casefold():
+            return False
+
+    for value, start_key, end_key in (
+        (date_applied, "applied_date_from", "applied_date_to"),
+        (updated_at, "updated_date_from", "updated_date_to"),
+    ):
+        start = filters.get(start_key)
+        end = filters.get(end_key)
+        if not start and not end:
+            continue
+        try:
+            normalized_value = normalize_tracker_date(value)
+        except ValueError:
+            return False
+        if (
+            normalized_value is None
+            or (start and normalized_value < start)
+            or (end and normalized_value > end)
+        ):
+            return False
+    return True
 
 
 def status_rank(status: str) -> int:

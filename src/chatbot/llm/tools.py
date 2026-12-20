@@ -23,6 +23,7 @@ client = TavilyClient(api_key=TAVILY_API)
 from chatbot.database import Base, engine, sessionMaker
 from src.chatbot.date_utils import normalize_tracker_date
 from src.chatbot.job_application_merge import (
+    application_matches_delete_filters,
     companies_match,
     merge_job_notes,
     normalize_company_name,
@@ -605,6 +606,114 @@ def delete_user_memories_tool(config: RunnableConfig    ):
     """Call the delete_user_memories function to delete all saved memory facts for a user."""
     delete_user_memories(user_id=config["configurable"]["user_id"])
     return f'Deleted all memories for user {config["configurable"]["user_id"]}.'
+
+
+@tool
+def delete_job_applications(
+    config: RunnableConfig,
+    company: Annotated[str, "Optional company name to match."] = "",
+    role: Annotated[str, "Optional exact role title to delete only that role at the company."] = "",
+    role_track: Annotated[str, "Optional exact role track filter, such as Software or Data."] = "",
+    status: Annotated[str, "Optional exact application status filter, such as Interview or Rejected."] = "",
+    source: Annotated[str, "Optional exact application source filter, such as Gmail or LinkedIn."] = "",
+    applied_date_from: Annotated[str, "Optional inclusive start date for the application date (YYYY-MM-DD)."] = "",
+    applied_date_to: Annotated[str, "Optional inclusive end date for the application date (YYYY-MM-DD)."] = "",
+    updated_date_from: Annotated[str, "Optional inclusive start date for the last-updated date (YYYY-MM-DD)."] = "",
+    updated_date_to: Annotated[str, "Optional inclusive end date for the last-updated date (YYYY-MM-DD)."] = "",
+) -> str:
+    """Delete job application entries matching all specified filters for the current user.
+
+    Use only after the user clearly asks to delete application entries. At least
+    one filter is required. Multiple filters are combined (AND), and date ranges
+    are inclusive. With only a company filter, delete all entries for that company.
+    """
+    filters = {
+        "company": company.strip(),
+        "role": role.strip(),
+        "role_track": role_track.strip(),
+        "status": status.strip(),
+        "source": source.strip(),
+    }
+    date_filter_values = {
+        "applied_date_from": applied_date_from,
+        "applied_date_to": applied_date_to,
+        "updated_date_from": updated_date_from,
+        "updated_date_to": updated_date_to,
+    }
+    try:
+        filters.update(
+            {
+                key: normalize_tracker_date(value) or ""
+                for key, value in date_filter_values.items()
+            }
+        )
+    except ValueError as exc:
+        return f"Invalid date filter: {exc}"
+
+    if not any(filters.values()):
+        return (
+            "No entries were deleted. Provide at least one filter, such as "
+            "company, status, role, source, role track, or date range."
+        )
+    for start_key, end_key in (
+        ("applied_date_from", "applied_date_to"),
+        ("updated_date_from", "updated_date_to"),
+    ):
+        start = filters[start_key]
+        end = filters[end_key]
+        if start and end and start > end:
+            return f"Invalid date range: {start_key} must be on or before {end_key}."
+
+    user_id = str(config["configurable"]["user_id"]).strip()
+    with sessionMaker() as conn:
+        query = conn.query(JobApplication).filter(JobApplication.user_id == user_id)
+        if filters["role_track"]:
+            query = query.filter(JobApplication.role_track.ilike(filters["role_track"]))
+        if filters["status"]:
+            query = query.filter(JobApplication.status.ilike(filters["status"]))
+        if filters["source"]:
+            query = query.filter(JobApplication.source.ilike(filters["source"]))
+
+        rows = query.all()
+        matching_rows = [
+            row
+            for row in rows
+            if application_matches_delete_filters(
+                company=row.company or "",
+                role=row.role or "",
+                role_track=row.role_track or "",
+                status=row.status or "",
+                source=row.source or "",
+                date_applied=row.date_applied,
+                updated_at=row.updated_at,
+                filters=filters,
+            )
+        ]
+
+        if not matching_rows:
+            criteria = ", ".join(
+                f"{key}={value}"
+                for key, value in filters.items()
+                if value
+            )
+            return f"No matching job application entries found ({criteria})."
+
+        deleted_names = sorted(
+            {
+                f"{row.company} | {row.role}"
+                for row in matching_rows
+            },
+            key=str.casefold,
+        )
+        for row in matching_rows:
+            conn.delete(row)
+        conn.commit()
+
+    criteria = ", ".join(f"{key}={value}" for key, value in filters.items() if value)
+    return (
+        f"Deleted {len(matching_rows)} job application entry(ies) matching "
+        f"({criteria}): " + "; ".join(deleted_names)
+    )
 
 
 def delete_user_jobs(user_id: str):

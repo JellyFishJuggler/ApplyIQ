@@ -14,7 +14,7 @@ from typing_extensions import TypedDict, Annotated
 from typing import Optional
 
 from src.chatbot.llm.rag import retrieve_context
-from src.chatbot.llm.tools import plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool, tavily_web_search
+from src.chatbot.llm.tools import plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool, delete_job_applications, tavily_web_search
 from src.chatbot.memory import get_memory, delete_user_memories, add_memory
 from fastapi import HTTPException
 from pypdf import PdfReader
@@ -36,7 +36,7 @@ load_dotenv()
 
 DB_URL = os.getenv("DATABASE_URL")
 
-tools = [plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool, tavily_web_search]
+tools = [plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool, delete_job_applications, tavily_web_search]
 
 gemini_llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', temperature=0)
 gemini_llm = gemini_llm.bind_tools(tools)
@@ -314,6 +314,8 @@ Rules:
 - For application submission counts, filter only on `date_applied`; for recently updated statuses, filter only on `updated_at`. Never combine these date ranges.
 - You may directly reference high-level facts listed in the known user memories above (such as uploaded filenames and document summaries).
 - Never claim you saved, updated, or retrieved an application or deeper resume detail without calling the appropriate tool first.
+- When the user asks to delete job applications, call `delete_job_applications` with every explicitly provided filter (company, role, role track, status, source, applied-date range, and/or updated-date range). Multiple filters are combined. If the user asks for an unfiltered deletion, ask what scope they mean instead of deleting.
+- Never claim that job applications were deleted unless `delete_job_applications` returned a successful deletion result.
 - Rely ONLY on facts in your memory, returned by your tools, or stated in the conversation. Do not guess or fabricate details.
 - For casual greetings (like "hi", "hello"), respond naturally without calling tools.
 - If not sure about any question related to job application database do not suggest the use to look into the databse itself and use tools or commands to retrieve/update the information. Instead, inform that you have saved it in your memory and will retrieve it for them when they ask for it.
