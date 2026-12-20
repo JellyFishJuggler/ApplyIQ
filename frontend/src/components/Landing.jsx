@@ -208,8 +208,22 @@ export default function Landing({ onLoginSuccess }) {
               <div className="footer-wordmark">ApplyIQ</div>
             </div>
             <div className="footer-links">
-              <a href="#" className="footer-link">GitHub</a>
-              <a href="#" className="footer-link">Portfolio</a>
+              <a
+                href="https://github.com/JellyFishJuggler/chatbot"
+                className="footer-link"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                GitHub
+              </a>
+              <a
+                href="https://github.com/JellyFishJuggler"
+                className="footer-link"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Portfolio
+              </a>
             </div>
             <p className="footer-analytics">
               This site uses Google Analytics to count visits.

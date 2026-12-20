@@ -23,70 +23,44 @@ const STATUS_TINTS = {
 
 /* ---------- Chart (SVG bar chart) ---------- */
 function StatusChart() {
-  const counts = {};
-  DEMO_STATUSES.forEach((s) => (counts[s] = 0));
-  DEMO_APPLICATIONS.forEach((a) => {
-    if (a.status) counts[a.status] = (counts[a.status] || 0) + 1;
-  });
-  const max = Math.max(...Object.values(counts), 1);
+  const counts = [
+    { status: 'Applied', count: 5 },
+    { status: 'Assessment', count: 2 },
+    { status: 'Interview', count: 2 },
+    { status: 'Rejected', count: 1 },
+    { status: 'Ghosted', count: 2 },
+    { status: 'Withdrawn', count: 1 },
+  ];
+  const max = Math.max(...counts.map(({ count }) => count));
 
   return (
     <div className="demo-chart-card">
       <div className="demo-chart-title">Applications by status</div>
-      <svg
-        width="100%"
-        height="140"
-        role="img"
-        aria-label="Applications by status"
-      >
-        {DEMO_STATUSES.map((status, i) => {
-          const count = counts[status] || 0;
-          const barHeight = (count / max) * 90;
-          const y = 120 - barHeight;
-          const tint = STATUS_TINTS[status] || STATUS_TINTS.Applied;
-          const cx = 40 + i * 70;
-          return (
-            <g key={status}>
-              <rect
-                x={cx - 22}
-                y={y}
-                width={44}
-                height={Math.max(barHeight, 2)}
-                fill={tint.bg}
-                stroke={tint.border}
-                strokeWidth={1}
-                rx={3}
-              />
-              <rect
-                x={cx - 16}
-                y={y + Math.max(barHeight - 4, 0)}
-                width={32}
-                height={Math.max(barHeight - 4, 2)}
-                fill={tint.text}
-                rx={2}
-              />
-              <text
-                x={cx}
-                y={132}
-                textAnchor="middle"
-                fontSize="10"
-                fill="var(--text-muted)"
-              >
-                {count}
-              </text>
-              <text
-                x={cx}
-                y={y > 10 ? y - 6 : 108}
-                textAnchor="middle"
-                fontSize="9"
-                fill="var(--text-muted)"
-              >
-                {status}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+      <div className="demo-chart-plot" role="img" aria-label="Applications by status">
+        <div className="demo-chart-grid" aria-hidden="true">
+          {[5, 4, 3, 2, 1].map((value) => (
+            <span key={value}>{value}</span>
+          ))}
+        </div>
+        <div className="demo-chart-bars">
+          {counts.map(({ status, count }) => {
+            const tint = STATUS_TINTS[status] || STATUS_TINTS.Applied;
+            const barHeight = (count / max) * 120;
+            return (
+              <div className="demo-chart-column" key={status}>
+                <span className="demo-chart-value" style={{ bottom: `calc(30px + ${barHeight}px)` }}>
+                  {count}
+                </span>
+                <span
+                  className="demo-chart-bar"
+                  style={{ height: `${barHeight}px`, backgroundColor: tint.text }}
+                />
+                <span className="demo-chart-label">{status}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -159,31 +133,6 @@ function ChatTab() {
 
   return (
     <div className="demo-chat-wrap">
-      <div className="demo-chat-header">
-        <p className="demo-chat-prompt">
-          Try a suggestion chip or type below:
-        </p>
-        <div className="demo-chips">
-          {DEMO_CHAT_CHIPS.map((chip) => (
-            <button
-              key={chip.text}
-              type="button"
-              className="demo-chip"
-              onClick={() => handleChipClick(chip.text)}
-              aria-label={chip.text}
-            >
-              <span
-                className="material-symbols-outlined demo-chip-icon"
-                aria-hidden="true"
-              >
-                {chip.icon}
-              </span>
-              {chip.text}
-            </button>
-          ))}
-        </div>
-      </div>
-
       <div ref={scrollRef} className="demo-chat-scroll">
         {messages.map((message, index) => {
           const isUser = message.role === 'user';
@@ -215,6 +164,26 @@ function ChatTab() {
             </div>
           );
         })}
+      </div>
+
+      <div className={`demo-chips${messages.length > 1 ? ' collapsed' : ''}`}>
+        {DEMO_CHAT_CHIPS.map((chip) => (
+          <button
+            key={chip.text}
+            type="button"
+            className="demo-chip"
+            onClick={() => handleChipClick(chip.text)}
+            aria-label={chip.text}
+          >
+            <span
+              className="material-symbols-outlined demo-chip-icon"
+              aria-hidden="true"
+            >
+              {chip.icon}
+            </span>
+            {chip.text}
+          </button>
+        ))}
       </div>
 
       <form className="demo-composer-form" onSubmit={handleSubmit}>
