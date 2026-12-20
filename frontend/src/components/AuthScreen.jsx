@@ -1,7 +1,6 @@
-import React, { useState, Suspense } from 'react';
+import React, { useState } from 'react';
 import { login, signup } from '../api.js';
 import { trackEvent } from '../utils/analytics.js';
-const DemoWindow = React.lazy(() => import('./demo/DemoWindow.jsx'));
 
 export default function AuthScreen({
   notice,
@@ -86,24 +85,28 @@ export default function AuthScreen({
           resume — all in one place.
         </p>
 
-        <div className="tab">
-        <button
-          type="button"
-          id="login-tab"
-          className={tab === 'login' ? 'active' : ''}
-          onClick={() => switchTab('login')}
-        >
-          Login
-        </button>
-        <button
-          type="button"
-          id="signup-tab"
-          className={tab === 'signup' ? 'active' : ''}
-          onClick={() => switchTab('signup')}
-        >
-          Sign Up
-        </button>
-      </div>
+        <div className="tab" role="tablist" aria-label="Auth mode">
+          <button
+            type="button"
+            id="login-tab"
+            role="tab"
+            aria-selected={tab === 'login'}
+            className={tab === 'login' ? 'active' : ''}
+            onClick={() => switchTab('login')}
+          >
+            Login
+          </button>
+          <button
+            type="button"
+            id="signup-tab"
+            role="tab"
+            aria-selected={tab === 'signup'}
+            className={tab === 'signup' ? 'active' : ''}
+            onClick={() => switchTab('signup')}
+          >
+            Sign Up
+          </button>
+        </div>
 
       <form
         id="login-form"
@@ -176,9 +179,6 @@ export default function AuthScreen({
       </div>
       <p className="auth-footer">This site uses Google Analytics to count visits.</p>
     </div>
-    <Suspense fallback={null}>
-      <DemoWindow onSignup={() => { setTab('signup'); showMessage(''); }} />
-    </Suspense>
   </div>
   );
 }

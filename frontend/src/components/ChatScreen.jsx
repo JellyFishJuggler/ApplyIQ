@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import {
   createThread as createThreadRequest,
   connectGmail,
@@ -857,7 +856,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     className="thread-menu-delete"
                     onClick={() => handleDeleteThread(thread.thread_id)}
                   >
-                    <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      delete
+                    </span>
                     Delete
                   </button>
                 </div>
@@ -884,7 +885,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
           </button>
           {gmailEmail ? (
             <button
-              className="gmail-sync-btn btn-gmail"
+              className="btn btn-gmail gmail-sync-btn"
               onClick={handleSyncGmail}
               disabled={syncingGmail || connectingGmail}
             >
@@ -893,7 +894,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             </button>
           ) : (
             <button
-              className="gmail-connect-btn btn-gmail"
+              className="btn btn-gmail gmail-connect-btn"
               onClick={handleConnectGmail}
               disabled={connectingGmail}
             >
@@ -988,7 +989,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     </div>
                     <div className="profile-setting-actions">
                       <button
-                        className="gmail-connect-btn"
+                        className="btn btn-gmail gmail-connect-btn"
                         onClick={handleConnectGmail}
                         disabled={connectingGmail}
                       >
@@ -997,7 +998,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                       </button>
                       {gmailEmail && (
                         <button
-                          className="gmail-sync-btn"
+                          className="btn btn-gmail gmail-sync-btn"
                           onClick={handleSyncGmail}
                           disabled={syncingGmail || connectingGmail}
                         >
@@ -1018,11 +1019,13 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     </div>
                   )}
                   <div className="profile-account-actions">
-                    <button className="logout-btn" onClick={handleLogout}>
+                    <button className="btn" onClick={handleLogout}>
                       Log out
                     </button>
-                    <button className="delete-btn" onClick={handleDeleteAccount}>
-                      <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
+                    <button className="btn btn-danger" onClick={handleDeleteAccount}>
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        delete
+                      </span>
                       Delete account
                     </button>
                   </div>
@@ -1083,7 +1086,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
                   htmlFor="upload-file"
                   title="Attach an image, PDF, or text file"
                 >
-                  <PaperclipIcon />
+                  <span className="material-symbols-outlined" aria-hidden="true">
+                    attach_file
+                  </span>
                 </label>
                 <input
                   type="file"
@@ -1103,7 +1108,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
                   onKeyDown={handleKeyDown}
                 />
                 <button className="send-btn" onClick={() => sendChat()} aria-label="Send">
-                  <SendIcon />
+                  <span className="material-symbols-outlined" aria-hidden="true">
+                    arrow_upward
+                  </span>
                 </button>
               </div>
 
@@ -1136,9 +1143,15 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     onClick={() => libraryFileInputRef.current?.click()}
                     disabled={libraryUploading}
                   >
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      upload_file
+                    </span>
                     {libraryUploading ? 'Uploading…' : 'Upload file'}
                   </button>
                   <button className="library-refresh-btn" onClick={loadLibrary} disabled={libraryLoading}>
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      refresh
+                    </span>
                     {libraryLoading ? 'Loading…' : 'Refresh'}
                   </button>
                 </div>
@@ -1199,7 +1212,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     'Deleting…'
                   ) : (
                     <>
-                      <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        delete
+                      </span>
                       Delete selected file
                     </>
                   )}
@@ -1245,14 +1260,19 @@ export default function ChatScreen({ username, onSessionEnd }) {
               ) : (
                 <>
                   <div className="applications-toolbar">
-                    <input
-                      type="search"
-                      className="applications-search"
-                      placeholder="Search company, role, or notes…"
-                      value={applicationsSearch}
-                      onChange={(event) => setApplicationsSearch(event.target.value)}
-                      aria-label="Search applications"
-                    />
+                    <div className="app-search-wrap">
+                      <span className="material-symbols-outlined app-search-icon" aria-hidden="true">
+                        search
+                      </span>
+                      <input
+                        type="search"
+                        className="applications-search"
+                        placeholder="Search company, role, or notes…"
+                        value={applicationsSearch}
+                        onChange={(event) => setApplicationsSearch(event.target.value)}
+                        aria-label="Search applications"
+                      />
+                    </div>
                     <select
                       className="applications-filter"
                       value={applicationsStatusFilter}
@@ -1414,7 +1434,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
                                     aria-label={`${deletingApplicationId === application.id ? 'Deleting' : 'Delete'} ${application.company || 'application'}`}
                                     title={`${deletingApplicationId === application.id ? 'Deleting' : 'Delete'} ${application.company || 'application'}`}
                                   >
-                                    <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
+                                    <span className="material-symbols-outlined" aria-hidden="true">
+                                      delete
+                                    </span>
                                   </button>
                                 </td>
                               </tr>
@@ -1433,6 +1455,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
                         onClick={() => setApplicationsPage((page) => Math.max(1, page - 1))}
                         disabled={currentApplicationsPage === 1}
                       >
+                        <span className="material-symbols-outlined" aria-hidden="true">
+                          chevron_left
+                        </span>
                         Previous
                       </button>
                       <span aria-live="polite">
@@ -1455,6 +1480,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
                         disabled={currentApplicationsPage === applicationsPageCount}
                       >
                         Next
+                        <span className="material-symbols-outlined" aria-hidden="true">
+                          chevron_right
+                        </span>
                       </button>
                     </nav>
                   )}
@@ -1647,22 +1675,6 @@ function GoogleIcon() {
       <path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4 1.9-6.9 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z" />
       <path fill="#FBBC05" d="M12.6 27.5a12 12 0 0 1 0-7v-5.3H5.8a20 20 0 0 0 0 17.6l6.8-5.3Z" />
       <path fill="#EA4335" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.9-5.9A19.7 19.7 0 0 0 24 4 20 20 0 0 0 5.8 15.2l6.8 5.3c1.6-4.8 6.1-8.4 11.4-8.4Z" />
-    </svg>
-  );
-}
-
-function PaperclipIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="m21.4 11.1-8.9 8.9a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" />
-    </svg>
-  );
-}
-
-function SendIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M12 19V5m-7 7 7-7 7 7" />
     </svg>
   );
 }

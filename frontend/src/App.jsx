@@ -1,16 +1,12 @@
 import { useEffect, useState } from 'react';
-import AuthScreen from './components/AuthScreen.jsx';
-import OtpScreen from './components/OtpScreen.jsx';
+import Landing from './components/Landing.jsx';
 import ChatScreen from './components/ChatScreen.jsx';
 import { getSession } from './api.js';
-
-const EMPTY_NOTICE = { text: '', success: false };
+import { trackPageView } from './utils/analytics.js';
 
 export default function App() {
-  const [screen, setScreen] = useState('auth');
+  const [screen, setScreen] = useState('landing');
   const [username, setUsername] = useState('');
-  const [pendingUsername, setPendingUsername] = useState('');
-  const [authNotice, setAuthNotice] = useState(EMPTY_NOTICE);
 
   useEffect(() => {
     let cancelled = false;
@@ -24,18 +20,10 @@ export default function App() {
           setUsername(session.data.username || '');
           setScreen('chat');
         } else if (session.status !== 401) {
-          setAuthNotice({
-            text: 'Could not verify your session. Check the server connection.',
-            success: false,
-          });
+          // Session check failed non-401; stay on landing, auth modal handles errors
         }
       } catch {
-        if (!cancelled) {
-          setAuthNotice({
-            text: 'Could not verify your session. Check the server connection.',
-            success: false,
-          });
-        }
+        // Stay on landing
       }
     })();
 
@@ -52,48 +40,18 @@ export default function App() {
 
   const showChat = (name) => {
     setUsername(name);
-    setPendingUsername('');
-    setAuthNotice(EMPTY_NOTICE);
     setScreen('chat');
+    trackPageView('app');
   };
 
-  const showOtp = (name) => {
-    setPendingUsername(name);
-    setScreen('otp');
-  };
-
-  const backToAuth = () => {
-    setScreen('auth');
-    setAuthNotice(EMPTY_NOTICE);
-  };
-
-  const endSession = ({ message = '', success = false } = {}) => {
-    setScreen('auth');
+  const endSession = () => {
+    setScreen('landing');
     setUsername('');
-    setPendingUsername('');
-    setAuthNotice({ text: message, success });
   };
 
   if (screen === 'chat') {
     return <ChatScreen username={username} onSessionEnd={endSession} />;
   }
 
-  if (screen === 'otp') {
-    return (
-      <OtpScreen
-        username={pendingUsername}
-        onBack={backToAuth}
-        onVerified={showChat}
-      />
-    );
-  }
-
-  return (
-    <AuthScreen
-      notice={authNotice}
-      setNotice={setAuthNotice}
-      onLoginSuccess={showChat}
-      onShowOtp={showOtp}
-    />
-  );
+  return <Landing onLoginSuccess={showChat} />;
 }

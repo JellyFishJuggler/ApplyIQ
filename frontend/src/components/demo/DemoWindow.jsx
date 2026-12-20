@@ -2,105 +2,65 @@
  * Swappable for a real guest sandbox later.
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { trackEvent } from '../../utils/analytics.js';
 import {
   DEMO_APPLICATIONS,
   DEMO_LIBRARY,
   DEMO_CHAT_REPLIES,
+  DEMO_CHAT_CHIPS,
   DEMO_FALLBACK_REPLY,
   DEMO_STATUSES,
 } from './demoData.js';
 
-function StatusChip({ status }) {
-  const tints = {
-    Applied: { bg: '#E8EEFF', text: '#2A44C9', border: '#B7C4FF' },
-    Assessment: { bg: '#FFF1D6', text: '#8A5A00', border: '#EADB9A' },
-    Interview: { bg: '#DDF6E6', text: '#176B3A', border: '#B9E2C7' },
-    Rejected: { bg: '#FFE3E3', text: '#A12B2B', border: '#F2B8B8' },
-    Ghosted: { bg: '#ECEDF2', text: '#4A4E5E', border: '#D5D6DE' },
-    Withdrawn: { bg: '#ECEDF2', text: '#4A4E5E', border: '#D5D6DE' },
-  };
-  const tint = tints[status] || tints.Applied;
-  return (
-    <span className="demo-chip" style={{ ...tint }}>
-      {status}
-    </span>
-  );
-}
+const STATUS_TINTS = {
+  Applied: { bg: '#E8EEFF', text: '#2A44C9', border: '#B7C4FF' },
+  Assessment: { bg: '#FFF1D6', text: '#8A5A00', border: '#EADB9A' },
+  Interview: { bg: '#DDF6E6', text: '#176B3A', border: '#B9E2C7' },
+  Rejected: { bg: '#FFE3E3', text: '#A12B2B', border: '#F2B8B8' },
+  Ghosted: { bg: '#ECEDF2', text: '#4A4E5E', border: '#D5D6DE' },
+  Withdrawn: { bg: '#ECEDF2', text: '#4A4E5E', border: '#D5D6DE' },
+};
 
 /* ---------- Chart (SVG bar chart) ---------- */
 function StatusChart() {
-  const counts = {};
-  DEMO_STATUSES.forEach((s) => (counts[s] = 0));
-  DEMO_APPLICATIONS.forEach((a) => {
-    if (a.status) counts[a.status] = (counts[a.status] || 0) + 1;
-  });
-  const max = Math.max(...Object.values(counts), 1);
-  const tints = {
-    Applied: { bg: '#E8EEFF', text: '#2A44C9', border: '#B7C4FF' },
-    Assessment: { bg: '#FFF1D6', text: '#8A5A00', border: '#EADB9A' },
-    Interview: { bg: '#DDF6E6', text: '#176B3A', border: '#B9E2C7' },
-    Rejected: { bg: '#FFE3E3', text: '#A12B2B', border: '#F2B8B8' },
-    Ghosted: { bg: '#ECEDF2', text: '#4A4E5E', border: '#D5D6DE' },
-    Withdrawn: { bg: '#ECEDF2', text: '#4A4E5E', border: '#D5D6DE' },
-  };
+  const counts = [
+    { status: 'Applied', count: 5 },
+    { status: 'Assessment', count: 2 },
+    { status: 'Interview', count: 2 },
+    { status: 'Rejected', count: 1 },
+    { status: 'Ghosted', count: 2 },
+    { status: 'Withdrawn', count: 1 },
+  ];
+  const max = Math.max(...counts.map(({ count }) => count));
 
   return (
     <div className="demo-chart-card">
       <div className="demo-chart-title">Applications by status</div>
-      <svg
-        width="100%"
-        height="140"
-        role="img"
-        aria-label="Applications by status"
-      >
-        {DEMO_STATUSES.map((status, i) => {
-          const count = counts[status] || 0;
-          const barHeight = (count / max) * 90;
-          const y = 120 - barHeight;
-          const tint = tints[status] || tints.Applied;
-          const cx = 40 + i * 70;
-          return (
-            <g key={status}>
-              <rect
-                x={cx - 22}
-                y={y}
-                width={44}
-                height={Math.max(barHeight, 2)}
-                fill={tint.bg}
-                stroke={tint.border}
-                strokeWidth={1}
-                rx={3}
-              />
-              <rect
-                x={cx - 16}
-                y={y + Math.max(barHeight - 4, 0)}
-                width={32}
-                height={Math.max(barHeight - 4, 2)}
-                fill={tint.text}
-                rx={2}
-              />
-              <text
-                x={cx}
-                y={132}
-                textAnchor="middle"
-                fontSize="10"
-                fill="var(--text-muted)"
-              >
-                {count}
-              </text>
-              <text
-                x={cx}
-                y={y > 10 ? y - 6 : 108}
-                textAnchor="middle"
-                fontSize="9"
-                fill="var(--text-muted)"
-              >
-                {status}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+      <div className="demo-chart-plot" role="img" aria-label="Applications by status">
+        <div className="demo-chart-grid" aria-hidden="true">
+          {[5, 4, 3, 2, 1].map((value) => (
+            <span key={value}>{value}</span>
+          ))}
+        </div>
+        <div className="demo-chart-bars">
+          {counts.map(({ status, count }) => {
+            const tint = STATUS_TINTS[status] || STATUS_TINTS.Applied;
+            const barHeight = (count / max) * 120;
+            return (
+              <div className="demo-chart-column" key={status}>
+                <span className="demo-chart-value" style={{ bottom: `calc(30px + ${barHeight}px)` }}>
+                  {count}
+                </span>
+                <span
+                  className="demo-chart-bar"
+                  style={{ height: `${barHeight}px`, backgroundColor: tint.text }}
+                />
+                <span className="demo-chart-label">{status}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -118,13 +78,6 @@ function ChatTab() {
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);
   const scrollRef = useRef(null);
-
-  const chips = [
-    'How many applications did I send this month?',
-    'Which applications need a follow-up?',
-    'Show my applications by status',
-    "Match my resume to this JD",
-  ];
 
   const scrollToBottom = useCallback(() => {
     if (scrollRef.current) {
@@ -151,6 +104,7 @@ function ChatTab() {
 
   const handleChipClick = (chipText) => {
     addUserMessage(chipText);
+    trackEvent('demo_chat_chip_click', { chip: chipText });
     setTyping(true);
     const key = chipText.toLowerCase().replace(/[?\.]/g, '').trim();
     setTimeout(() => {
@@ -179,24 +133,6 @@ function ChatTab() {
 
   return (
     <div className="demo-chat-wrap">
-      <div className="demo-chat-header">
-        <p className="demo-chat-prompt">
-          Try a suggestion chip or type below:
-        </p>
-        <div className="demo-chips">
-          {chips.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              className="demo-chip"
-              onClick={() => handleChipClick(chip)}
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-      </div>
-
       <div ref={scrollRef} className="demo-chat-scroll">
         {messages.map((message, index) => {
           const isUser = message.role === 'user';
@@ -230,7 +166,38 @@ function ChatTab() {
         })}
       </div>
 
+      <div className={`demo-chips${messages.length > 1 ? ' collapsed' : ''}`}>
+        {DEMO_CHAT_CHIPS.slice(0, 3).map((chip) => (
+          <button
+            key={chip.text}
+            type="button"
+            className="demo-chip"
+            onClick={() => handleChipClick(chip.text)}
+            aria-label={chip.text}
+          >
+            <span
+              className="material-symbols-outlined demo-chip-icon"
+              aria-hidden="true"
+            >
+              {chip.icon}
+            </span>
+            {chip.text}
+          </button>
+        ))}
+      </div>
+
       <form className="demo-composer-form" onSubmit={handleSubmit}>
+        <button
+          type="button"
+          className="demo-attach-btn"
+          title="Attach a file"
+          onClick={() => {}}
+          aria-label="Attach file"
+        >
+          <span className="material-symbols-outlined" aria-hidden="true">
+            attach_file
+          </span>
+        </button>
         <input
           type="text"
           className="demo-composer-input"
@@ -241,10 +208,13 @@ function ChatTab() {
         />
         <button
           type="submit"
-          className="demo-composer-send"
+          className="demo-send-btn"
           disabled={!input.trim() || typing}
+          aria-label="Send"
         >
-          Send
+          <span className="material-symbols-outlined" aria-hidden="true">
+            arrow_upward
+          </span>
         </button>
       </form>
     </div>
@@ -303,27 +273,15 @@ function ApplicationsTab() {
       </div>
 
       <div className="demo-apps-table-wrap">
-        <table
-          style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            fontSize: 13,
-          }}
-        >
+        <table className="demo-apps-table">
           <thead>
             <tr>
-              {[
-                'Company',
-                'Role',
-                'Track',
-                'Status',
-                'Source',
-                'Date',
-              ].map((h) => (
-                <th key={h}>
-                  {h}
-                </th>
-              ))}
+              <th>Company</th>
+              <th>Role</th>
+              <th>Track</th>
+              <th>Status</th>
+              <th>Source</th>
+              <th>Date</th>
             </tr>
           </thead>
           <tbody>
@@ -372,7 +330,11 @@ function LibraryTab() {
     <div className="demo-library-wrap">
       {DEMO_LIBRARY.map((doc) => (
         <div key={doc.name} className="demo-library-doc">
-          <span className="demo-library-doc-icon">📄</span>
+          <span className="demo-library-doc-icon">
+            <span className="material-symbols-outlined" aria-hidden="true">
+              description
+            </span>
+          </span>
           <div>
             <div className="demo-library-doc-name">{doc.name}</div>
             <div className="demo-library-doc-meta">
@@ -382,7 +344,12 @@ function LibraryTab() {
         </div>
       ))}
       <div className="demo-library-dropzone">
-        <div style={{ fontSize: 18, marginBottom: 6 }}>📥</div>
+        <span
+          className="material-symbols-outlined demo-library-dropzone-icon"
+          aria-hidden="true"
+        >
+          upload_file
+        </span>
         <div className="demo-library-dropzone-title">
           Upload your own after signing up
         </div>
@@ -402,11 +369,11 @@ export default function DemoWindow({ onSignup }) {
     setActiveTab('chat');
   };
 
-  const tabLabels = {
-    chat: 'Chat',
-    applications: 'Applications',
-    library: 'Library',
-  };
+  const tabConfigs = [
+    { key: 'chat', label: 'Chat', icon: 'chat_bubble' },
+    { key: 'applications', label: 'Applications', icon: 'table_rows' },
+    { key: 'library', label: 'Library', icon: 'folder_open' },
+  ];
 
   return (
     <div className="demo-window">
@@ -418,7 +385,7 @@ export default function DemoWindow({ onSignup }) {
           <span className="demo-light green" aria-hidden="true" />
         </div>
         <div className="demo-title-group">
-          <span className="demo-window-title">ApplyIQ — Demo</span>
+          <span className="demo-window-title">ApplyIQ</span>
           <span className="demo-badge">Sample data</span>
         </div>
         <div>
@@ -435,16 +402,25 @@ export default function DemoWindow({ onSignup }) {
       {/* Body: sidebar tabs + content */}
       <div className="demo-body">
         <div className="demo-sidebar">
-          {['chat', 'applications', 'library'].map((key) => {
+          {tabConfigs.map(({ key, label, icon }) => {
             const isActive = activeTab === key;
             return (
               <button
                 key={key}
                 type="button"
                 className={`demo-tab${isActive ? ' active' : ''}`}
-                onClick={() => setActiveTab(key)}
+                onClick={() => {
+                  trackEvent('demo_tab_switch', { tab: key });
+                  setActiveTab(key);
+                }}
               >
-                {tabLabels[key]}
+                <span
+                  className="material-symbols-outlined demo-tab-icon"
+                  aria-hidden="true"
+                >
+                  {icon}
+                </span>
+                {label}
               </button>
             );
           })}
@@ -467,7 +443,10 @@ export default function DemoWindow({ onSignup }) {
         <button
           type="button"
           className="demo-footer-signup"
-          onClick={onSignup}
+          onClick={() => {
+            trackEvent('demo_signup_click');
+            onSignup();
+          }}
         >
           Sign up
         </button>

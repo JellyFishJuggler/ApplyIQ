@@ -193,3 +193,11 @@ export const DEMO_CHAT_REPLIES = {
 
 export const DEMO_FALLBACK_REPLY =
   "This is a sample demo. Create a free account to chat with your own data.";
+
+/* Chat suggestion chips with leading Material Symbols icons */
+export const DEMO_CHAT_CHIPS = [
+  { text: 'How many applications did I send this month?', icon: 'trending_up' },
+  { text: 'Which applications need a follow-up?', icon: 'schedule' },
+  { text: 'Show my applications by status', icon: 'filter_list' },
+  { text: "Match my resume to this JD", icon: 'description' },
+];
