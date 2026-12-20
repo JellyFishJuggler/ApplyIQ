@@ -1,20 +1,24 @@
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { verifyOtp } from '../api.js';
 
 export default function OtpScreen({ username, onBack, onVerified }) {
-  const [otp, setOtp] = useState('');
+  const [otp, setOtp] = useState(['', '', '', '']);
   const [message, setMessage] = useState('');
+  const [pending, setPending] = useState(false);
   const otpBoxes = useRef(Array(4).fill(null));
+
+  useEffect(() => {
+    otpBoxes.current[0]?.focus();
+  }, []);
 
   const handleOtpChange = (index, event) => {
     const digit = event.target.value.replace(/\D/g, '').slice(0, 1);
     setOtp((previous) => {
-      const next = previous.slice(0, index) + digit + previous.slice(index + 1);
-      if (digit && index < 3 && otpBoxes.current[index + 1]) {
-        otpBoxes.current[index + 1].focus();
-      }
+      const next = [...previous];
+      next[index] = digit;
       return next;
     });
+    if (digit && index < 3) otpBoxes.current[index + 1]?.focus();
   };
 
   const handleOtpKeyDown = (index, event) => {
@@ -32,9 +36,24 @@ export default function OtpScreen({ username, onBack, onVerified }) {
     }
   };
 
+  const handleOtpPaste = (event) => {
+    event.preventDefault();
+    const digits = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 4);
+    if (!digits) return;
+    setOtp((previous) => {
+      const next = [...previous];
+      digits.split('').forEach((digit, digitIndex) => {
+        next[digitIndex] = digit;
+      });
+      return next;
+    });
+    otpBoxes.current[Math.min(digits.length, 4) - 1]?.focus();
+  };
+
   const handleVerify = async (event) => {
     event.preventDefault();
-    const trimmedOtp = otp.trim();
+    const trimmedOtp = otp.join('');
+    if (pending) return;
 
     if (!username) {
       setMessage('Account username is missing. Go back and try again.');
@@ -46,15 +65,18 @@ export default function OtpScreen({ username, onBack, onVerified }) {
     }
 
     try {
+      setPending(true);
       const { ok, data } = await verifyOtp(username, trimmedOtp);
       if (ok && data.verification === 'success') {
-        setOtp('');
+        setOtp(['', '', '', '']);
         onVerified(username);
       } else {
         setMessage(data.otp_status || data.error || 'OTP verification failed.');
       }
     } catch {
       setMessage('Server error or connection failed.');
+    } finally {
+      setPending(false);
     }
   };
 
@@ -78,16 +100,19 @@ export default function OtpScreen({ username, onBack, onVerified }) {
               }}
               type="text"
               inputMode="numeric"
+              pattern="[0-9]*"
               maxLength={1}
               autoComplete="one-time-code"
               value={otp[index] || ''}
+              aria-label={`Digit ${index + 1} of 4`}
               onChange={(event) => handleOtpChange(index, event)}
               onKeyDown={(event) => handleOtpKeyDown(index, event)}
+              onPaste={handleOtpPaste}
             />
           ))}
         </div>
-        <button className="submit-btn" type="submit">
-          Verify Account
+        <button className="submit-btn" type="submit" disabled={pending}>
+          {pending ? 'Verifying…' : 'Verify Account'}
         </button>
         <button className="submit-btn secondary-btn" type="button" onClick={onBack}>
           Back

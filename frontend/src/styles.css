@@ -1528,6 +1528,35 @@ button.submit-btn:focus-visible {
 .auth-card button.submit-btn { width: 100%; margin-top: 4px; }
 .auth-card form button + button { margin-top: 10px; }
 
+.otp-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 4px 0 20px;
+}
+.auth-card .otp-inputs input {
+  width: 100%;
+  height: 64px;
+  margin: 0;
+  padding: 0;
+  text-align: center;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0;
+  caret-color: var(--primary);
+}
+.otp-inputs input:focus {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(84, 105, 212, 0.12);
+}
+#otp-message {
+  min-height: 18px;
+  margin-top: 12px;
+  color: #A12B2B;
+  font-size: 13px;
+  text-align: center;
+}
+
 .auth-footer {
   margin-top: 18px;
   font-size: 11px;
