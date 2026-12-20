@@ -1,9 +1,36 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { verifyOtp } from '../api.js';
 
 export default function OtpScreen({ username, onBack, onVerified }) {
   const [otp, setOtp] = useState('');
   const [message, setMessage] = useState('');
+  const otpBoxes = useRef(Array(4).fill(null));
+
+  const handleOtpChange = (index, event) => {
+    const digit = event.target.value.replace(/\D/g, '').slice(0, 1);
+    setOtp((previous) => {
+      const next = previous.slice(0, index) + digit + previous.slice(index + 1);
+      if (digit && index < 3 && otpBoxes.current[index + 1]) {
+        otpBoxes.current[index + 1].focus();
+      }
+      return next;
+    });
+  };
+
+  const handleOtpKeyDown = (index, event) => {
+    if (event.key === 'Backspace' && event.target.value === '') {
+      const previous = index - 1;
+      if (previous >= 0) otpBoxes.current[previous]?.focus();
+    }
+    if (event.key === 'ArrowLeft' && index > 0) {
+      event.preventDefault();
+      otpBoxes.current[index - 1]?.focus();
+    }
+    if (event.key === 'ArrowRight' && index < 3) {
+      event.preventDefault();
+      otpBoxes.current[index + 1]?.focus();
+    }
+  };
 
   const handleVerify = async (event) => {
     event.preventDefault();
@@ -33,24 +60,32 @@ export default function OtpScreen({ username, onBack, onVerified }) {
 
   return (
     <div className="container" id="otp-container">
-      <h2>Verify Your Account</h2>
+      <div className="auth-card">
+        <div className="auth-brand">ApplyIQ</div>
+        <h2>Verify Your Account</h2>
       <p className="subtitle">
         Enter the 4-digit code sent to the email for{' '}
         <strong id="otp-username">{username}</strong>.
       </p>
 
       <form onSubmit={handleVerify} noValidate>
-        <input
-          type="text"
-          id="signup-otp"
-          placeholder="0000"
-          inputMode="numeric"
-          maxLength={4}
-          autoComplete="one-time-code"
-          style={{ textAlign: 'center', letterSpacing: '6px', fontSize: '18px' }}
-          value={otp}
-          onChange={(event) => setOtp(event.target.value)}
-        />
+        <div className="otp-inputs">
+          {[0, 1, 2, 3].map((index) => (
+            <input
+              key={index}
+              ref={(element) => {
+                otpBoxes.current[index] = element;
+              }}
+              type="text"
+              inputMode="numeric"
+              maxLength={1}
+              autoComplete="one-time-code"
+              value={otp[index] || ''}
+              onChange={(event) => handleOtpChange(index, event)}
+              onKeyDown={(event) => handleOtpKeyDown(index, event)}
+            />
+          ))}
+        </div>
         <button className="submit-btn" type="submit">
           Verify Account
         </button>
@@ -60,6 +95,7 @@ export default function OtpScreen({ username, onBack, onVerified }) {
       </form>
 
       <div id="otp-message">{message}</div>
+      </div>
     </div>
   );
 }

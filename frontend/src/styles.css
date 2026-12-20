@@ -197,3 +197,45 @@ button.secondary-btn:hover:not(:disabled) { background: var(--bg-muted); }
   transition: background var(--transition-short), border-color var(--transition-short);
 }
 .btn-gmail:hover:not(:disabled) { background: var(--bg-muted); }
+
+/* ---------- Auth/OTP shells ---------- */
+#auth-container, #otp-container {
+  background: var(--hero-gradient);
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.auth-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 40px 32px;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.auth-brand {
+  align-self: flex-start;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.auth-card h2 { font-size: 22px; letter-spacing: -0.03em; }
+.auth-card .subtitle {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.auth-card input { width: 100%; margin: 0 0 10px; }
+.auth-card button.submit-btn { width: 100%; margin-top: 4px; }
+.auth-card form button + button { margin-top: 10px; }

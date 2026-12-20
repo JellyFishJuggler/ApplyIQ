@@ -71,10 +71,17 @@ export default function AuthScreen({
 
   return (
     <div className="container" id="auth-container">
-      <h2>RAG Assistant</h2>
-      <p className="subtitle">Sign in to chat with your private documents</p>
+      <div className="auth-card">
+        <div className="auth-brand">ApplyIQ</div>
+        <h2 className="serif-accent">
+          Your job search, <em>organized.</em>
+        </h2>
+        <p className="subtitle">
+          Track your applications, sync your inbox, and chat with your
+          resume — all in one place.
+        </p>
 
-      <div className="tab">
+        <div className="tab">
         <button
           type="button"
           id="login-tab"
@@ -163,5 +170,6 @@ export default function AuthScreen({
         {notice.text}
       </div>
     </div>
+  </div>
   );
 }
