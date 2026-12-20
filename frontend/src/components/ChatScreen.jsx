@@ -919,7 +919,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
           >
             ☰
           </button>
-          <span className="title">Knowledge Assistant</span>
+          <span className="title">ApplyIQ</span>
           <div className="top-tabs" aria-label="View">
             <button
               className={`top-tab${activeView === 'chat' ? ' active' : ''}`}
