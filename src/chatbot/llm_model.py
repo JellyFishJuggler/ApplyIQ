@@ -16,6 +16,10 @@ from typing import Optional
 from src.chatbot.llm.rag import retrieve_context
 from src.chatbot.llm.tools import plotly, search_career_documents, log_job_application, get_job_application, generate_interview_questions, analyze_jd_match, save_user_memories, delete_user_memories_tool, delete_job_applications, tavily_web_search
 from src.chatbot.memory import get_memory, delete_user_memories, add_memory
+from src.chatbot.checkpoint_pruning import (
+    CHECKPOINTS_TO_RETAIN_QUERY,
+    build_prune_delete_queries,
+)
 from fastapi import HTTPException
 from pypdf import PdfReader
 from io import BytesIO
@@ -357,20 +361,11 @@ def prune_thread_checkpoints(thread_id: str, keep: int = 2) -> None:
     """Keep only the latest checkpoints for a thread."""
     if keep < 1:
         return
-    write_deleted = 0
-    blob_deleted = 0
-    checkpoint_deleted = 0
     try:
         with connection.connection() as conn:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    """
-                    SELECT checkpoint_id, checkpoint_ns
-                    FROM checkpoints
-                    WHERE thread_id = %s
-                    ORDER BY checkpoint_id DESC
-                    LIMIT %s
-                    """,
+                    CHECKPOINTS_TO_RETAIN_QUERY,
                     (thread_id, keep),
                 )
                 retained = cursor.fetchall()
@@ -379,58 +374,25 @@ def prune_thread_checkpoints(thread_id: str, keep: int = 2) -> None:
 
                 retained_ids = [row[0] for row in retained]
                 retained_namespaces = list({row[1] or "" for row in retained})
-                if retained_ids:
-                    placeholders = ", ".join(["%s"] * len(retained_ids))
-                    cursor.execute(
-                        f"DELETE FROM checkpoint_writes "
-                        f"WHERE thread_id = %s AND checkpoint_id NOT IN ({placeholders})",
-                        (thread_id, *retained_ids),
-                    )
-                    write_deleted = cursor.rowcount
-                if retained_namespaces:
-                    placeholders = ", ".join(["%s"] * len(retained_namespaces))
-                    cursor.execute(
-                        f"DELETE FROM checkpoint_blobs "
-                        f"WHERE thread_id = %s "
-                        f"AND ("
-                        f"COALESCE(checkpoint_ns, '') NOT IN ({placeholders}) "
-                        f"OR ("
-                        f"EXISTS ("
-                        f"SELECT 1 FROM checkpoint_writes rw "
-                        f"WHERE rw.thread_id = %s "
-                        f"AND rw.checkpoint_id IN ({placeholders})"
-                        f") "
-                        f"AND NOT EXISTS ("
-                        f"SELECT 1 FROM checkpoint_writes rw "
-                        f"WHERE rw.thread_id = checkpoint_blobs.thread_id "
-                        f"AND rw.checkpoint_ns = checkpoint_blobs.checkpoint_ns "
-                        f"AND rw.channel = checkpoint_blobs.channel "
-                        f"AND rw.checkpoint_id IN ({placeholders})"
-                        f")"
-                        f")"
-                        f")",
-                        (
-                            thread_id,
-                            *retained_namespaces,
-                            thread_id,
-                            *retained_ids,
-                            *retained_ids,
-                        ),
-                    )
-                    blob_deleted = cursor.rowcount
-                placeholders = ", ".join(["%s"] * len(retained_ids))
-                cursor.execute(
-                    f"DELETE FROM checkpoints "
-                    f"WHERE thread_id = %s AND checkpoint_id NOT IN ({placeholders})",
-                    (thread_id, *retained_ids),
+                queries = build_prune_delete_queries(
+                    thread_id,
+                    retained_ids,
+                    retained_namespaces,
                 )
-                checkpoint_deleted = cursor.rowcount
+                if not queries:
+                    return
+
+                delete_counts = {}
+                for name, query, params in queries:
+                    cursor.execute(query, params)
+                    delete_counts[name] = cursor.rowcount
+
                 print(
                     f"[CHECKPOINT PRUNE] thread={thread_id} "
                     f"retained={len(retained_ids)} "
-                    f"writes_deleted={write_deleted} "
-                    f"checkpoints_deleted={checkpoint_deleted} "
-                    f"blobs_deleted={blob_deleted}"
+                    f"writes_deleted={delete_counts.get('writes_deleted', 0)} "
+                    f"checkpoints_deleted={delete_counts.get('checkpoints_deleted', 0)} "
+                    f"blobs_deleted={delete_counts.get('blobs_deleted', 0)}"
                 )
     except Exception as exc:
         print(

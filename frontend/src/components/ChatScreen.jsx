@@ -246,8 +246,15 @@ export default function ChatScreen({ username, onSessionEnd }) {
     return id;
   }
 
-  function appendError(content, retryText = null, retryFile = null) {
-    addMessage({ role: 'error', content, retryText, retryFile });
+  function appendError(content, retryText = null, retryFile = null, errorDetails = {}) {
+    addMessage({
+      role: 'error',
+      content,
+      retryText,
+      retryFile,
+      errorCode: errorDetails.errorCode || '',
+      errorId: errorDetails.errorId || '',
+    });
   }
 
   async function refreshThreads() {
@@ -670,9 +677,12 @@ export default function ChatScreen({ username, onSessionEnd }) {
       appendError(
         error instanceof TypeError
           ? 'Failed to reach server.'
-          : error.message || 'Failed to generate response.',
+          : error.errorCode
+            ? error.message
+            : 'Something went wrong while generating the response. Please retry.',
         message,
         fileToSend,
+        error,
       );
     }
   }
@@ -1525,6 +1535,9 @@ function MessageRow({ message, continuedAssistant, onResend, onRetry, onChartLoa
     return (
       <div className="chat-msg error">
         {message.content}
+        {message.errorId && (
+          <span className="chat-error-ref">(Ref: {message.errorId})</span>
+        )}
         {message.retryText && (
           <button type="button" className="retry-btn" onClick={() => onRetry(message)}>
             ↻ Retry

@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Depends, HTTPException, Response, Request, UploadFile, File, Form
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from chatbot.model import User, ChatThread, ProcessedEmail, ApplicationUpdate
 from chatbot.llm_model import _responseChatBot, _streamResponseChatBot, getHistory, extract_text
+from chatbot.chat_errors import build_chat_error_payload
 from src.chatbot.memory import extract_and_save_memory, extract_conversation_memories
 from src.chatbot.llm.rag import ingest_text
 
@@ -838,15 +839,22 @@ async def chat(
         .filter(ChatThread.thread_id == thread_id, ChatThread.user_id == currentUser)
         .first()
     )
-    response_text, chart_urls = _responseChatBot(
-        _humanMessage=display_text,
-        user_id=currentUser,
-        thread_id=thread_id,
-        file_byte=file_byte,
-        mime_byte=mime_byte,
-        filename=filename,
-        fallback_messages=(thread.messages if thread else None),
-    )
+    try:
+        response_text, chart_urls = _responseChatBot(
+            _humanMessage=display_text,
+            user_id=currentUser,
+            thread_id=thread_id,
+            file_byte=file_byte,
+            mime_byte=mime_byte,
+            filename=filename,
+            fallback_messages=(thread.messages if thread else None),
+        )
+    except Exception as exc:
+        database.rollback()
+        return JSONResponse(
+            status_code=500,
+            content=build_chat_error_payload(exc, thread_id),
+        )
 
     if thread:
         if thread.title == "New Chat":
@@ -989,10 +997,10 @@ async def chat_stream(
                         }
                     )
                 yield f"data: {json.dumps(event)}\n\n"
-        except Exception:
+        except Exception as exc:
             database.rollback()
-            logger.exception("Streaming chat request failed")
-            yield f"data: {json.dumps({'type': 'error', 'detail': 'Failed to generate response.'})}\n\n"
+            error_payload = build_chat_error_payload(exc, thread_id)
+            yield f"data: {json.dumps(error_payload)}\n\n"
 
     return StreamingResponse(
         stream_events(),

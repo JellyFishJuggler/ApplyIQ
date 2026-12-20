@@ -242,6 +242,7 @@ button.secondary-btn:hover { background: var(--bg-hover); color: var(--text-prim
     align-self: center; background: rgba(248, 113, 113, 0.12); color: var(--danger);
     border: 1px solid rgba(248, 113, 113, 0.3); font-size: 13px; padding: 9px 14px; border-radius: 12px;
 }
+.chat-error-ref { color: var(--text-muted); font-size: 11px; margin-left: 6px; }
 .typing { color: var(--text-secondary); font-style: italic; }
 .searching-pill {
     display: table; margin: 0 0 9px; padding: 4px 10px; border: 1px solid var(--border-subtle);

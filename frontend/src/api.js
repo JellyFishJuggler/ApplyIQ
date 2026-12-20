@@ -1,6 +1,20 @@
 // Same origin in production (FastAPI serves the built app). During development
 // Vite proxies these paths to FastAPI, so the browser still sees one origin.
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const CHAT_ERROR_FALLBACK =
+  'Something went wrong while generating the response. Please retry.';
+
+function createChatError(payload, fallback = CHAT_ERROR_FALLBACK) {
+  const error = new Error(
+    typeof payload?.error_message === 'string'
+      ? payload.error_message
+      : fallback,
+  );
+  error.errorCode =
+    typeof payload?.error_code === 'string' ? payload.error_code : '';
+  error.errorId = typeof payload?.error_id === 'string' ? payload.error_id : '';
+  return error;
+}
 
 async function request(path, options = {}) {
   const response = await fetch(`${API_URL}${path}`, {
@@ -147,7 +161,7 @@ export async function sendChatStream(message, threadId, file, onEvent) {
       fetch(`${API_URL}/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
       window.dispatchEvent(new Event('auth:expired'));
     }
-    throw new Error(data.detail || `Request failed (${response.status}).`);
+    throw createChatError(data);
   }
 
   if (!response.body) {
@@ -168,7 +182,7 @@ export async function sendChatStream(message, threadId, file, onEvent) {
 
     const event = JSON.parse(data);
     if (event.type === 'error') {
-      throw new Error(event.detail || 'Failed to generate response.');
+      throw createChatError(event);
     }
     onEvent(event);
   }
