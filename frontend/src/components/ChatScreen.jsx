@@ -943,7 +943,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
           <div className="profile-view">
             <header className="profile-header">
               <div>
-                <h1 className="profile-title">Your profile</h1>
+                <h1 className="profile-title serif-accent">Your <em>profile</em></h1>
                 <p className="profile-subtitle">Manage your account, connected Gmail, and workspace data.</p>
               </div>
               <nav className="profile-tabs" aria-label="Profile sections">
