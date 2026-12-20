@@ -882,6 +882,25 @@ export default function ChatScreen({ username, onSessionEnd }) {
               <span>Profile & settings</span>
             </span>
           </button>
+          {gmailEmail ? (
+            <button
+              className="gmail-sync-btn btn-gmail"
+              onClick={handleSyncGmail}
+              disabled={syncingGmail || connectingGmail}
+            >
+              {syncingGmail && <span className="gmail-sync-spinner" aria-hidden="true" />}
+              {syncingGmail ? 'Syncing Gmail…' : 'Sync Gmail'}
+            </button>
+          ) : (
+            <button
+              className="gmail-connect-btn btn-gmail"
+              onClick={handleConnectGmail}
+              disabled={connectingGmail}
+            >
+              <GoogleIcon />
+              {connectingGmail ? 'Connecting…' : 'Connect Gmail'}
+            </button>
+          )}
         </div>
       </aside>
 
@@ -900,7 +919,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
           >
             ☰
           </button>
-          <span className="title">Knowledge Assistant</span>
+          <span className="title">ApplyIQ</span>
           <div className="top-tabs" aria-label="View">
             <button
               className={`top-tab${activeView === 'chat' ? ' active' : ''}`}
@@ -924,7 +943,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
           <div className="profile-view">
             <header className="profile-header">
               <div>
-                <h1 className="profile-title">Your profile</h1>
+                <h1 className="profile-title serif-accent">Your <em>profile</em></h1>
                 <p className="profile-subtitle">Manage your account, connected Gmail, and workspace data.</p>
               </div>
               <nav className="profile-tabs" aria-label="Profile sections">
@@ -1099,7 +1118,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             <div className="library-panel">
               <div className="library-header">
                 <div>
-                  <div className="library-title">Library</div>
+                  <div className="library-title serif-accent">Your <em>library</em></div>
                   <div className="library-subtitle">
                     Your uploaded documents. Select a file to remove it from the knowledge base.
                   </div>
@@ -1147,10 +1166,23 @@ export default function ChatScreen({ username, onSessionEnd }) {
                           checked={selectedLibraryFile === item.filename}
                           onChange={() => setSelectedLibraryFile(item.filename)}
                         />
+                        <span className="library-file-icon" aria-hidden="true">📄</span>
                         <span className="library-file-name">{item.filename}</span>
                         <span className="library-file-meta">
                           {item.chunks} {item.chunks === 1 ? 'chunk' : 'chunks'}
                         </span>
+                        <button
+                          type="button"
+                          className="library-item-delete"
+                          aria-label={`Delete ${item.filename}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedLibraryFile(item.filename);
+                            handleDeleteLibraryFile();
+                          }}
+                        >
+                          ✕
+                        </button>
                       </label>
                     </li>
                   ))}
@@ -1180,7 +1212,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             <div className="applications-panel">
               <div className="applications-header">
                 <div>
-                  <div className="library-title">Applications</div>
+                  <div className="library-title serif-accent">Your <em>applications</em></div>
                   <div className="library-subtitle">
                     {applications.length} tracked applications. Filter the view, update a status
                     inline, or export what you see.

@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import { login, signup } from '../api.js';
+import { trackEvent } from '../utils/analytics.js';
+const DemoWindow = React.lazy(() => import('./demo/DemoWindow.jsx'));
 
 export default function AuthScreen({
   notice,
@@ -22,6 +24,7 @@ export default function AuthScreen({
   const switchTab = (nextTab) => {
     showMessage('');
     setTab(nextTab);
+    trackEvent('landing_cta_click', { type: nextTab });
   };
 
   const handleLogin = async (event) => {
@@ -31,6 +34,7 @@ export default function AuthScreen({
       const { data } = await login(loginUsername, loginPassword);
       if (data.login === 'success') {
         onLoginSuccess(data.username || loginUsername);
+        trackEvent('login_success');
       } else if (data.error === 'Please verify your account first.') {
         onShowOtp(loginUsername);
       } else {
@@ -45,6 +49,7 @@ export default function AuthScreen({
     event.preventDefault();
     if (signupPending) return;
     setSignupPending(true);
+    trackEvent('signup_started');
 
     try {
       const { data } = await signup(signupUsername, signupPassword, signupMail);
@@ -71,10 +76,17 @@ export default function AuthScreen({
 
   return (
     <div className="container" id="auth-container">
-      <h2>RAG Assistant</h2>
-      <p className="subtitle">Sign in to chat with your private documents</p>
+      <div className="auth-card">
+        <div className="auth-brand">ApplyIQ</div>
+        <h2 className="serif-accent">
+          Your job search, <em>organized.</em>
+        </h2>
+        <p className="subtitle">
+          Track your applications, sync your inbox, and chat with your
+          resume — all in one place.
+        </p>
 
-      <div className="tab">
+        <div className="tab">
         <button
           type="button"
           id="login-tab"
@@ -162,6 +174,11 @@ export default function AuthScreen({
       <div id="message" className={notice.success ? 'success' : ''}>
         {notice.text}
       </div>
+      <p className="auth-footer">This site uses Google Analytics to count visits.</p>
     </div>
+    <Suspense fallback={null}>
+      <DemoWindow onSignup={() => { setTab('signup'); showMessage(''); }} />
+    </Suspense>
+  </div>
   );
 }

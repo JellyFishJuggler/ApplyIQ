@@ -24,6 +24,13 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
+function splitTableCells(row) {
+  return row
+    .replace(/^\s*\||\s*\|$/g, '')
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
 // The LLM output is escaped before any markup is added, so this renderer can
 // safely feed the result into dangerouslySetInnerHTML.
 export function renderMarkdown(raw) {
@@ -86,12 +93,47 @@ export function renderMarkdown(raw) {
     }
   };
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
     const trimmed = line.trim();
 
     if (!trimmed) {
       flushParagraph();
       closeList();
+      continue;
+    }
+
+    if (/^\s*\|/.test(trimmed)) {
+      flushParagraph();
+      closeList();
+      const rows = [];
+      let j = i;
+      while (j < lines.length && /^\s*\|/.test(lines[j].trim())) {
+        rows.push(lines[j].trim());
+        j += 1;
+      }
+      i = j - 1;
+
+      const isSeparator = (row) =>
+        /^[\s|]*:?-+:?[\s|]*(\|[\s|]*:?-+:?[\s|]*)*$/.test(row);
+      const headerCells = splitTableCells(rows[0]);
+      let bodyStart = 1;
+      if (rows.length > 1 && isSeparator(rows[1])) bodyStart = 2;
+
+      html.push('<table><thead><tr>');
+      for (const cell of headerCells) {
+        html.push(`<th>${inline(cell)}</th>`);
+      }
+      html.push('</tr></thead><tbody>');
+      for (let k = bodyStart; k < rows.length; k += 1) {
+        const cells = splitTableCells(rows[k]);
+        html.push('<tr>');
+        for (const cell of cells) {
+          html.push(`<td>${inline(cell)}</td>`);
+        }
+        html.push('</tr>');
+      }
+      html.push('</tbody></table>');
       continue;
     }
 
