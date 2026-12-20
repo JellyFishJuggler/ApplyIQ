@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import { login, signup } from '../api.js';
 import { trackEvent } from '../utils/analytics.js';
+const DemoWindow = React.lazy(() => import('./demo/DemoWindow.jsx'));
 
 export default function AuthScreen({
   notice,
@@ -175,6 +176,9 @@ export default function AuthScreen({
       </div>
       <p className="auth-footer">This site uses Google Analytics to count visits.</p>
     </div>
+    <Suspense fallback={null}>
+      <DemoWindow onSignup={() => { setTab('signup'); showMessage(''); }} />
+    </Suspense>
   </div>
   );
 }
