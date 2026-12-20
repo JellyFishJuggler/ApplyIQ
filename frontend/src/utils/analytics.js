@@ -9,7 +9,7 @@ let initialized = false;
 export function initAnalytics() {
   if (initialized) return;
   if (!import.meta.env.PROD) return;
-  const id = import.meta.env.VITE_GTM_ID;
+  const id = import.meta.env.VITE_GTM_ID || 'GTM-WX7BLV8Q';
   if (!id) return;
 
   window.dataLayer = window.dataLayer || [];
