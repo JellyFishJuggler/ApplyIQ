@@ -25,6 +25,7 @@ import json
 import os
 import re
 import threading
+import sys
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -177,6 +178,50 @@ def _sanitize_context_messages(messages: list) -> list:
     return result
 
 
+def _sanitize_orphaned_tool_calls(messages: list) -> list:
+    """Drop tool-call turns that are not complete and immediately contiguous."""
+    result: list = []
+    i = 0
+    while i < len(messages):
+        message = messages[i]
+        if isinstance(message, AIMessage) and getattr(message, "tool_calls", None):
+            call_ids = {
+                call.get("id") if isinstance(call, dict) else getattr(call, "id", None)
+                for call in message.tool_calls
+            }
+            call_ids.discard(None)
+
+            j = i + 1
+            response_ids = set()
+            while j < len(messages) and isinstance(messages[j], ToolMessage):
+                if getattr(messages[j], "tool_call_id", None) in call_ids:
+                    response_ids.add(messages[j].tool_call_id)
+                j += 1
+
+            previous = result[-1] if result else None
+            valid_previous = isinstance(previous, (HumanMessage, ToolMessage))
+            if valid_previous and call_ids and call_ids == response_ids:
+                result.append(message)
+                result.extend(messages[i + 1:j])
+            i = j
+            continue
+
+        if isinstance(message, ToolMessage):
+            i += 1
+            continue
+
+        result.append(message)
+        i += 1
+
+    while result:
+        last = result[-1]
+        if isinstance(last, AIMessage) and getattr(last, "tool_calls", None):
+            result.pop()
+            continue
+        break
+    return result
+
+
 def getHistory(thread_id:str) -> list[dict]:
     
     config = {"configurable":{"thread_id":thread_id}}
@@ -236,7 +281,9 @@ def chatResponse(state: State, config: RunnableConfig) -> dict:
             print(f"[CHECKPOINT WARN] Could not summarize thread: {exc}")
             thread_summary = None
 
-    context_messages = _sanitize_context_messages(messages[-10:])
+    context_messages = _sanitize_context_messages(
+        _sanitize_orphaned_tool_calls(messages[-10:])
+    )
     summary_header = (
         f"\n\nRolling conversation summary:\n{thread_summary}"
         if thread_summary
@@ -308,6 +355,9 @@ def prune_thread_checkpoints(thread_id: str, keep: int = 2) -> None:
     """Keep only the latest checkpoints for a thread."""
     if keep < 1:
         return
+    write_deleted = 0
+    blob_deleted = 0
+    checkpoint_deleted = 0
     try:
         with connection.connection() as conn:
             with conn.cursor() as cursor:
@@ -334,22 +384,58 @@ def prune_thread_checkpoints(thread_id: str, keep: int = 2) -> None:
                         f"WHERE thread_id = %s AND checkpoint_id NOT IN ({placeholders})",
                         (thread_id, *retained_ids),
                     )
+                    write_deleted = cursor.rowcount
                 if retained_namespaces:
                     placeholders = ", ".join(["%s"] * len(retained_namespaces))
                     cursor.execute(
                         f"DELETE FROM checkpoint_blobs "
                         f"WHERE thread_id = %s "
-                        f"AND COALESCE(checkpoint_ns, '') NOT IN ({placeholders})",
-                        (thread_id, *retained_namespaces),
+                        f"AND ("
+                        f"COALESCE(checkpoint_ns, '') NOT IN ({placeholders}) "
+                        f"OR ("
+                        f"EXISTS ("
+                        f"SELECT 1 FROM checkpoint_writes rw "
+                        f"WHERE rw.thread_id = %s "
+                        f"AND rw.checkpoint_id IN ({placeholders})"
+                        f") "
+                        f"AND NOT EXISTS ("
+                        f"SELECT 1 FROM checkpoint_writes rw "
+                        f"WHERE rw.thread_id = checkpoint_blobs.thread_id "
+                        f"AND rw.checkpoint_ns = checkpoint_blobs.checkpoint_ns "
+                        f"AND rw.channel = checkpoint_blobs.channel "
+                        f"AND rw.checkpoint_id IN ({placeholders})"
+                        f")"
+                        f")"
+                        f")",
+                        (
+                            thread_id,
+                            *retained_namespaces,
+                            thread_id,
+                            *retained_ids,
+                            *retained_ids,
+                        ),
                     )
+                    blob_deleted = cursor.rowcount
                 placeholders = ", ".join(["%s"] * len(retained_ids))
                 cursor.execute(
                     f"DELETE FROM checkpoints "
                     f"WHERE thread_id = %s AND checkpoint_id NOT IN ({placeholders})",
                     (thread_id, *retained_ids),
                 )
+                checkpoint_deleted = cursor.rowcount
+                print(
+                    f"[CHECKPOINT PRUNE] thread={thread_id} "
+                    f"retained={len(retained_ids)} "
+                    f"writes_deleted={write_deleted} "
+                    f"checkpoints_deleted={checkpoint_deleted} "
+                    f"blobs_deleted={blob_deleted}"
+                )
     except Exception as exc:
-        print(f"[CHECKPOINT WARN] Could not prune thread {thread_id}: {exc}")
+        print(
+            f"[CHECKPOINT ERROR] Could not prune thread {thread_id}: "
+            f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
 
 
 def delete_thread_checkpoints(thread_id: str) -> None:
@@ -394,11 +480,11 @@ def _sanitize_content(content: Any) -> str:
     return str(content)[:20_000]
 
 
-def sanitize_thread_checkpoints(thread_id: str) -> None:
+def sanitize_thread_checkpoints(thread_id: str, chatGraph: StateGraph = graph) -> None:
     """Replace large or base64-heavy message content in the latest checkpoint."""
     try:
         config = {"configurable": {"thread_id": thread_id}}
-        snapshot = graph.get_state(config)
+        snapshot = chatGraph.get_state(config)
         messages = snapshot.values.get("messages", []) if snapshot.values else []
         if not messages:
             return
@@ -441,7 +527,7 @@ def sanitize_thread_checkpoints(thread_id: str) -> None:
                     )
 
         if removals:
-            graph.update_state(config, {"messages": removals + replacements})
+            chatGraph.update_state(config, {"messages": removals + replacements})
     except Exception as exc:
         print(f"[CHECKPOINT WARN] Could not sanitize thread {thread_id}: {exc}")
 
@@ -642,7 +728,14 @@ def _invoke_chat_graph(
         except Exception as exc:
             print(f"[CHECKPOINT WARN] Could not hydrate thread {thread_id}: {exc}")
     message_content = _build_message_content(human_message, file_byte, mime_byte, filename)
-    return chatGraph.invoke({"messages": [HumanMessage(content=message_content)]}, config=config)
+    try:
+        return chatGraph.invoke(
+            {"messages": [HumanMessage(content=message_content)]},
+            config=config,
+        )
+    finally:
+        sanitize_thread_checkpoints(thread_id, chatGraph)
+        prune_thread_checkpoints(thread_id)
 
 
 def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_user', file_byte: Optional[bytes] = None, mime_byte: Optional[str] = None, filename: Optional[str] = None, chatGraph: StateGraph = graph, fallback_messages: Optional[list[dict]] = None):
@@ -656,8 +749,6 @@ def _responseChatBot(_humanMessage: str, user_id:str, thread_id:str = 'default_u
         chatGraph,
         fallback_messages=fallback_messages,
     )
-    sanitize_thread_checkpoints(thread_id)
-    prune_thread_checkpoints(thread_id)
     return _response_details(response["messages"])
 
 
@@ -688,8 +779,6 @@ async def _streamResponseChatBot(
                 [callback_handler],
                 fallback_messages=fallback_messages,
             )
-            sanitize_thread_checkpoints(thread_id)
-            prune_thread_checkpoints(thread_id)
             return result
         finally:
             loop.call_soon_threadsafe(event_queue.put_nowait, None)
