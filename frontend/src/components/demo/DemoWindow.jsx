@@ -2,6 +2,7 @@
  * Swappable for a real guest sandbox later.
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { trackEvent } from '../../utils/analytics.js';
 import {
   DEMO_APPLICATIONS,
   DEMO_LIBRARY,
@@ -129,6 +130,7 @@ function ChatTab() {
 
   const handleChipClick = (chipText) => {
     addUserMessage(chipText);
+    trackEvent('demo_chat_chip_click', { chip: chipText });
     setTyping(true);
     const key = chipText.toLowerCase().replace(/[?\.]/g, '').trim();
     setTimeout(() => {
@@ -438,7 +440,10 @@ export default function DemoWindow({ onSignup }) {
                 key={key}
                 type="button"
                 className={`demo-tab${isActive ? ' active' : ''}`}
-                onClick={() => setActiveTab(key)}
+                onClick={() => {
+                  trackEvent('demo_tab_switch', { tab: key });
+                  setActiveTab(key);
+                }}
               >
                 <span
                   className="material-symbols-outlined demo-tab-icon"
@@ -469,7 +474,10 @@ export default function DemoWindow({ onSignup }) {
         <button
           type="button"
           className="demo-footer-signup"
-          onClick={onSignup}
+          onClick={() => {
+            trackEvent('demo_signup_click');
+            onSignup();
+          }}
         >
           Sign up
         </button>

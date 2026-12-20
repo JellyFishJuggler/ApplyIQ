@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Landing from './components/Landing.jsx';
 import ChatScreen from './components/ChatScreen.jsx';
 import { getSession } from './api.js';
+import { trackPageView } from './utils/analytics.js';
 
 export default function App() {
   const [screen, setScreen] = useState('landing');
@@ -40,6 +41,7 @@ export default function App() {
   const showChat = (name) => {
     setUsername(name);
     setScreen('chat');
+    trackPageView('app');
   };
 
   const endSession = () => {

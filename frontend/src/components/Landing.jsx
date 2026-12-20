@@ -1,7 +1,8 @@
 /* Landing page — marketing shell shown when there is no session.
  * Log in / Sign up open the existing AuthScreen in a modal.
  */
-import React, { useState, Suspense } from 'react';
+import React, { useState, Suspense, useEffect } from 'react';
+import { trackEvent, trackPageView } from '../utils/analytics.js';
 import AuthScreen from './AuthScreen.jsx';
 import OtpScreen from './OtpScreen.jsx';
 const DemoWindow = React.lazy(() => import('./demo/DemoWindow.jsx'));
@@ -11,13 +12,21 @@ export default function Landing({ onLoginSuccess }) {
   const [authMode, setAuthMode] = useState('login');
   const [otpUsername, setOtpUsername] = useState('');
 
+  useEffect(() => {
+    trackPageView('landing');
+  }, []);
+
   const openLogin = () => {
+    trackEvent('landing_cta_click', { type: 'login' });
+    trackPageView('auth');
     setAuthMode('login');
     setOtpUsername('');
     setAuthModalOpen(true);
   };
 
   const openSignup = () => {
+    trackEvent('landing_cta_click', { type: 'signup' });
+    trackPageView('auth');
     setAuthMode('signup');
     setOtpUsername('');
     setAuthModalOpen(true);
