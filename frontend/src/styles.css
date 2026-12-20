@@ -2127,8 +2127,8 @@ button.submit-btn:focus-visible {
 /* Mobile overrides */
 @media (max-width: 640px) {
   .demo-window {
-    height: min(85vh, 560px);
-    min-height: 480px;
+    height: min(90vh, 760px);
+    min-height: 600px;
     max-height: none;
     margin: 0 auto;
   }
@@ -2175,7 +2175,7 @@ button.submit-btn:focus-visible {
   .demo-badge { padding: 2px 6px; }
   .demo-chart-card { padding: 12px; }
   .demo-chat-scroll {
-    justify-content: flex-start;
+    justify-content: safe flex-end;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }
@@ -2207,6 +2207,7 @@ button.submit-btn:focus-visible {
   flex: 1;
   overflow-y: auto;
 }
+.landing-main > section[id] { scroll-margin-top: 80px; }
 
 /* Nav */
 .landing-nav {

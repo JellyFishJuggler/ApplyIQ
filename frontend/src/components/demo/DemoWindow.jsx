@@ -167,7 +167,7 @@ function ChatTab() {
       </div>
 
       <div className={`demo-chips${messages.length > 1 ? ' collapsed' : ''}`}>
-        {DEMO_CHAT_CHIPS.map((chip) => (
+        {DEMO_CHAT_CHIPS.slice(0, 3).map((chip) => (
           <button
             key={chip.text}
             type="button"
