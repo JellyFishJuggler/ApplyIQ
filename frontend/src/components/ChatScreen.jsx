@@ -1118,7 +1118,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             <div className="library-panel">
               <div className="library-header">
                 <div>
-                  <div className="library-title">Library</div>
+                  <div className="library-title serif-accent">Your <em>library</em></div>
                   <div className="library-subtitle">
                     Your uploaded documents. Select a file to remove it from the knowledge base.
                   </div>
@@ -1166,10 +1166,23 @@ export default function ChatScreen({ username, onSessionEnd }) {
                           checked={selectedLibraryFile === item.filename}
                           onChange={() => setSelectedLibraryFile(item.filename)}
                         />
+                        <span className="library-file-icon" aria-hidden="true">📄</span>
                         <span className="library-file-name">{item.filename}</span>
                         <span className="library-file-meta">
                           {item.chunks} {item.chunks === 1 ? 'chunk' : 'chunks'}
                         </span>
+                        <button
+                          type="button"
+                          className="library-item-delete"
+                          aria-label={`Delete ${item.filename}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedLibraryFile(item.filename);
+                            handleDeleteLibraryFile();
+                          }}
+                        >
+                          ✕
+                        </button>
                       </label>
                     </li>
                   ))}
