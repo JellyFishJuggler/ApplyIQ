@@ -884,7 +884,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
           </button>
           {gmailEmail ? (
             <button
-              className="gmail-sync-btn btn-gmail"
+              className="btn btn-gmail gmail-sync-btn"
               onClick={handleSyncGmail}
               disabled={syncingGmail || connectingGmail}
             >
@@ -893,7 +893,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             </button>
           ) : (
             <button
-              className="gmail-connect-btn btn-gmail"
+              className="btn btn-gmail gmail-connect-btn"
               onClick={handleConnectGmail}
               disabled={connectingGmail}
             >
@@ -988,7 +988,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     </div>
                     <div className="profile-setting-actions">
                       <button
-                        className="gmail-connect-btn"
+                        className="btn btn-gmail gmail-connect-btn"
                         onClick={handleConnectGmail}
                         disabled={connectingGmail}
                       >
@@ -997,7 +997,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                       </button>
                       {gmailEmail && (
                         <button
-                          className="gmail-sync-btn"
+                          className="btn btn-gmail gmail-sync-btn"
                           onClick={handleSyncGmail}
                           disabled={syncingGmail || connectingGmail}
                         >
@@ -1018,10 +1018,10 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     </div>
                   )}
                   <div className="profile-account-actions">
-                    <button className="logout-btn" onClick={handleLogout}>
+                    <button className="btn" onClick={handleLogout}>
                       Log out
                     </button>
-                    <button className="delete-btn" onClick={handleDeleteAccount}>
+                    <button className="btn btn-danger" onClick={handleDeleteAccount}>
                       <DeleteOutlinedIcon fontSize="small" aria-hidden="true" />
                       Delete account
                     </button>
