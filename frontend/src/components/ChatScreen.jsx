@@ -882,6 +882,25 @@ export default function ChatScreen({ username, onSessionEnd }) {
               <span>Profile & settings</span>
             </span>
           </button>
+          {gmailEmail ? (
+            <button
+              className="gmail-sync-btn btn-gmail"
+              onClick={handleSyncGmail}
+              disabled={syncingGmail || connectingGmail}
+            >
+              {syncingGmail && <span className="gmail-sync-spinner" aria-hidden="true" />}
+              {syncingGmail ? 'Syncing Gmail…' : 'Sync Gmail'}
+            </button>
+          ) : (
+            <button
+              className="gmail-connect-btn btn-gmail"
+              onClick={handleConnectGmail}
+              disabled={connectingGmail}
+            >
+              <GoogleIcon />
+              {connectingGmail ? 'Connecting…' : 'Connect Gmail'}
+            </button>
+          )}
         </div>
       </aside>
 

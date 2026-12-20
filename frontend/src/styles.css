@@ -198,6 +198,197 @@ button.secondary-btn:hover:not(:disabled) { background: var(--bg-muted); }
 }
 .btn-gmail:hover:not(:disabled) { background: var(--bg-muted); }
 
+/* ---------- Sidebar ---------- */
+.sidebar {
+  width: 268px;
+  flex-shrink: 0;
+  background: var(--bg-muted);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  gap: 10px;
+  transition: transform var(--transition);
+  z-index: 30;
+}
+.new-chat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  padding: 10px 16px;
+  background: var(--primary);
+  color: #FFFFFF;
+  border: none;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  font-size: 14px;
+  transition: background var(--transition-short);
+}
+.new-chat-btn:hover { background: var(--primary-hover); }
+.side-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 4px 0 2px;
+}
+
+.thread-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.thread-list::-webkit-scrollbar { width: 6px; }
+.thread-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+.thread-item { flex: 0 0 auto; width: 100%; }
+.thread-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.thread-chip {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text);
+  padding: 8px 10px 8px 12px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background var(--transition-short), border-color var(--transition-short);
+}
+.thread-chip:hover { background: var(--surface); border-color: var(--border); }
+.thread-chip.active {
+  background: #E8EEFF;
+  color: #2A44C9;
+  border-color: #B7C4FF;
+  font-weight: 600;
+}
+
+.thread-menu-btn {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--transition-short), background var(--transition-short), color var(--transition-short);
+}
+@media (hover: none), (max-width: 760px) {
+  .thread-menu-btn { opacity: 1; }
+}
+.thread-item:hover .thread-menu-btn,
+.thread-menu-btn.active,
+.thread-menu-btn:focus-visible { opacity: 1; }
+.thread-menu-btn:hover { background: var(--surface); color: var(--text); }
+
+.thread-menu { display: flex; padding: 2px 4px; }
+.thread-menu-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--danger);
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--transition-short);
+}
+.thread-menu-delete:hover { background: rgba(161, 43, 43, 0.10); }
+
+.side-footer {
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.profile-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-short), border-color var(--transition-short);
+}
+.profile-link:hover { background: var(--bg-muted); border-color: var(--border); }
+.profile-avatar {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 10px;
+  background: rgba(79, 107, 255, 0.10);
+  color: var(--accent-blue);
+  font-weight: 700;
+  font-size: 14px;
+}
+.profile-link-name { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.profile-link-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.profile-link-name span { color: var(--text-muted); font-size: 11px; }
+
+.gmail-status {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.gmail-notice {
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(23, 107, 58, 0.10);
+  color: var(--success);
+  margin-top: 10px;
+}
+.gmail-notice.error {
+  background: rgba(161, 43, 43, 0.10);
+  color: var(--danger);
+}
+
+.gmail-sync-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(79, 107, 255, 0.35);
+  border-top-color: var(--accent-blue);
+  border-radius: 50%;
+  animation: gmail-spin 0.7s linear infinite;
+}
+@keyframes gmail-spin {
+  to { transform: rotate(360deg); }
+}
+
 /* ---------- Auth/OTP shells ---------- */
 #auth-container, #otp-container {
   background: var(--hero-gradient);
