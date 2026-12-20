@@ -123,17 +123,17 @@ export default function Landing({ onLoginSuccess }) {
             <FeatureCard
               icon="sync"
               title="Inbox sync"
-              desc="Connect Gmail and replies update your tracker automatically."
+              desc="Replies update your tracker automatically."
             />
             <FeatureCard
               icon="query_stats"
               title="Ask your data"
-              desc="Chat over your applications, resume and job descriptions."
+              desc="Chat over applications, resume and job descriptions."
             />
             <FeatureCard
               icon="download"
               title="Charts & export"
-              desc="Status charts and CSV export of your applications."
+              desc="Status charts and CSV export."
             />
           </div>
         </section>
