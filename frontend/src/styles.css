@@ -1396,3 +1396,10 @@ button.secondary-btn:hover:not(:disabled) { background: var(--bg-muted); }
 .auth-card input { width: 100%; margin: 0 0 10px; }
 .auth-card button.submit-btn { width: 100%; margin-top: 4px; }
 .auth-card form button + button { margin-top: 10px; }
+
+.auth-footer {
+  margin-top: 18px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { login, signup } from '../api.js';
+import { trackEvent } from '../utils/analytics.js';
 
 export default function AuthScreen({
   notice,
@@ -22,6 +23,7 @@ export default function AuthScreen({
   const switchTab = (nextTab) => {
     showMessage('');
     setTab(nextTab);
+    trackEvent('landing_cta_click', { type: nextTab });
   };
 
   const handleLogin = async (event) => {
@@ -31,6 +33,7 @@ export default function AuthScreen({
       const { data } = await login(loginUsername, loginPassword);
       if (data.login === 'success') {
         onLoginSuccess(data.username || loginUsername);
+        trackEvent('login_success');
       } else if (data.error === 'Please verify your account first.') {
         onShowOtp(loginUsername);
       } else {
@@ -45,6 +48,7 @@ export default function AuthScreen({
     event.preventDefault();
     if (signupPending) return;
     setSignupPending(true);
+    trackEvent('signup_started');
 
     try {
       const { data } = await signup(signupUsername, signupPassword, signupMail);
@@ -169,6 +173,7 @@ export default function AuthScreen({
       <div id="message" className={notice.success ? 'success' : ''}>
         {notice.text}
       </div>
+      <p className="auth-footer">This site uses Google Analytics to count visits.</p>
     </div>
   </div>
   );
