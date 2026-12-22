@@ -1,3 +1,33 @@
+// =============================================================================
+// api.js — Frontend API client for the ApplyIQ chatbot.
+//
+// Thin wrapper around `fetch` that talks to the FastAPI backend. All functions
+// send credentials (cookies) so the session cookie is forwarded automatically.
+//
+// Each exported function corresponds to one backend endpoint:
+//   getSession()        — GET /me          (verify current session)
+//   getConfig()         — GET /config         (runtime public config)
+//   login()             — POST /login
+//   loginWithGoogle()   — POST /auth/google
+//   signup()            — POST /signup
+//   verifyOtp()         — POST /verify-otp
+//   logout()            — POST /logout
+//   getThreads()        — GET /threads
+//   createThread()      — POST /threads
+//   getHistory()        — GET /history/:thread_id
+//   getApplications()   — GET /api/applications
+//   updateApplication() — PATCH /api/applications/:id
+//   deleteApplication() — DELETE /api/applications/:id
+//   deleteThread()      — DELETE /threads/:thread_id
+//   sendChat()          — POST /chat
+//   sendChatStream()    — POST /chat/stream  (SSE)
+//   deleteUser()        — DELETE /user/:username
+//   getLibrary()        — GET /library
+//   uploadLibraryFile() — POST /library/upload
+//   deleteLibraryFile() — DELETE /library/:filename
+//   getChartImageUrl()  — build absolute URL for a chart image
+//   deleteChartFile()   — DELETE /charts/:filename
+// =============================================================================
 // Same origin in production (FastAPI serves the built app). During development
 // Vite proxies these paths to FastAPI, so the browser still sees one origin.
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
@@ -50,16 +80,12 @@ async function request(path, options = {}) {
   };
 }
 
+export function getConfig() {
+  return request('/config');
+}
+
 export function getSession() {
   return request('/me');
-}
-
-export function connectGmail() {
-  return request('/auth/gmail/connect');
-}
-
-export function syncGmail() {
-  return request('/gmail/sync', { method: 'POST' });
 }
 
 export function login(username, password) {
@@ -83,6 +109,14 @@ export function verifyOtp(username, otp) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, otp }),
+  });
+}
+
+export function loginWithGoogle(credential) {
+  return request('/auth/google', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: credential }),
   });
 }
 

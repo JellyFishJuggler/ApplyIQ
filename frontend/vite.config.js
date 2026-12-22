@@ -6,6 +6,8 @@ const backendUrl = process.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
 // Keep the browser on the Vite origin during development and let the dev
 // server forward API calls (and cookies) to FastAPI.
 const apiRoutes = [
+  '/auth',
+  '/config',
   '/login',
   '/logout',
   '/signup',
@@ -18,8 +20,6 @@ const apiRoutes = [
   '/api',
   '/health',
   '/charts',
-  '/auth/gmail',
-  '/gmail',
   '/library',
 ];
 
@@ -31,4 +31,5 @@ export default defineConfig({
       apiRoutes.map((route) => [route, { target: backendUrl, changeOrigin: false }]),
     ),
   },
+  envDir: '../',
 });

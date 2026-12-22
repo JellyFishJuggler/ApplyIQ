@@ -27,7 +27,6 @@ from src.chatbot.job_application_merge import (
     companies_match,
     merge_job_notes,
     normalize_company_name,
-    should_update_gmail_status,
 )
 from src.chatbot.llm.rag import retrieve_context
 from src.chatbot.memory import get_memory, delete_user_memories, add_memory
@@ -137,11 +136,7 @@ def upsert_job_application(
                 reverse=True,
             )
             application = matching_rows[0]
-            is_gmail_update = source.strip().casefold() == "gmail"
-            if not is_gmail_update or should_update_gmail_status(
-                application.status, status
-            ):
-                application.status = status
+            application.status = status
 
             for field in (
                 "source",
@@ -157,7 +152,6 @@ def upsert_job_application(
             application.notes = merge_job_notes(
                 application.notes,
                 insert_values["notes"],
-                from_gmail=is_gmail_update,
             )
             application.updated_at = now_time
         else:

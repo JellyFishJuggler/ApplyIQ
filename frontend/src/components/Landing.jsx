@@ -10,6 +10,7 @@ const DemoWindow = React.lazy(() => import('./demo/DemoWindow.jsx'));
 export default function Landing({ onLoginSuccess }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState('login');
+  const [authNotice, setAuthNotice] = useState({ text: '', success: false });
   const [otpUsername, setOtpUsername] = useState('');
 
   useEffect(() => {
@@ -20,6 +21,7 @@ export default function Landing({ onLoginSuccess }) {
     trackEvent('landing_cta_click', { type: 'login' });
     trackPageView('auth');
     setAuthMode('login');
+    setAuthNotice({ text: '', success: false });
     setOtpUsername('');
     setAuthModalOpen(true);
   };
@@ -28,6 +30,7 @@ export default function Landing({ onLoginSuccess }) {
     trackEvent('landing_cta_click', { type: 'signup' });
     trackPageView('auth');
     setAuthMode('signup');
+    setAuthNotice({ text: '', success: false });
     setOtpUsername('');
     setAuthModalOpen(true);
   };
@@ -158,8 +161,8 @@ export default function Landing({ onLoginSuccess }) {
           <ol className="how-list">
             <HowStep
               number="01"
-              title="Connect Gmail"
-              desc="Sync your inbox so replies are tracked automatically."
+              title="Track Applications"
+              desc="Log every application manually in your tracker."
             />
             <HowStep
               number="02"
@@ -261,8 +264,8 @@ export default function Landing({ onLoginSuccess }) {
               />
             ) : (
               <AuthScreen
-                notice={{ text: '', success: false }}
-                setNotice={() => {}}
+                notice={authNotice}
+                setNotice={setAuthNotice}
                 onLoginSuccess={handleLoginSuccess}
                 onShowOtp={(username) => {
                   setOtpUsername(username);

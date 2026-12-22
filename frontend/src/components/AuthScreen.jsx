@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { login, signup } from '../api.js';
+import { GoogleLogin, useGoogleOAuth } from '@react-oauth/google';
+import { login, signup, loginWithGoogle } from '../api.js';
 import { trackEvent } from '../utils/analytics.js';
 
 export default function AuthScreen({
@@ -15,6 +16,7 @@ export default function AuthScreen({
   const [signupMail, setSignupMail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [signupPending, setSignupPending] = useState(false);
+  const { clientId } = useGoogleOAuth();
 
   const showMessage = (text, isSuccess = false) => {
     setNotice({ text, success: isSuccess });
@@ -24,6 +26,20 @@ export default function AuthScreen({
     showMessage('');
     setTab(nextTab);
     trackEvent('landing_cta_click', { type: nextTab });
+  };
+
+  const handleGoogleSuccess = async ({ credential }) => {
+    try {
+      const { ok, data } = await loginWithGoogle(credential);
+      if (ok && data.login === 'success') {
+        onLoginSuccess(data.username);
+        trackEvent('login_success');
+      } else {
+        showMessage(data.detail || data.error || 'Google sign-in failed.');
+      }
+    } catch {
+      showMessage('Server error or connection failed.');
+    }
   };
 
   const handleLogin = async (event) => {
@@ -37,7 +53,7 @@ export default function AuthScreen({
       } else if (data.error === 'Please verify your account first.') {
         onShowOtp(loginUsername);
       } else {
-        showMessage(data.error || 'Login failed.');
+        showMessage(data.error || data.detail || 'Login failed.');
       }
     } catch {
       showMessage('Server error or connection failed.');
@@ -108,77 +124,103 @@ export default function AuthScreen({
           </button>
         </div>
 
-      <form
-        id="login-form"
-        className={tab === 'login' ? '' : 'hidden'}
-        onSubmit={handleLogin}
-        noValidate
-      >
-        <input
-          type="text"
-          id="login-username"
-          placeholder="Username"
-          autoComplete="username"
-          value={loginUsername}
-          onChange={(event) => setLoginUsername(event.target.value)}
-        />
-        <input
-          type="password"
-          id="login-password"
-          placeholder="Password"
-          autoComplete="current-password"
-          value={loginPassword}
-          onChange={(event) => setLoginPassword(event.target.value)}
-        />
-        <button className="submit-btn" type="submit">
-          Login
-        </button>
-      </form>
-
-      <form
-        id="signup-form"
-        className={tab === 'signup' ? '' : 'hidden'}
-        onSubmit={handleSignup}
-        noValidate
-      >
-        <input
-          type="text"
-          id="signup-username"
-          placeholder="Username"
-          value={signupUsername}
-          onChange={(event) => setSignupUsername(event.target.value)}
-        />
-        <input
-          type="email"
-          id="signup-mail"
-          placeholder="Email"
-          value={signupMail}
-          onChange={(event) => setSignupMail(event.target.value)}
-        />
-        <input
-          type="password"
-          id="signup-password"
-          placeholder="Password"
-          value={signupPassword}
-          onChange={(event) => setSignupPassword(event.target.value)}
-        />
-        <button className="submit-btn" type="submit" disabled={signupPending}>
-          {signupPending ? 'Sending code…' : 'Create Account'}
-        </button>
-        <button
-          className="submit-btn secondary-btn"
-          type="button"
-          onClick={handleVerifyExisting}
+        <form
+          id="login-form"
+          className={tab === 'login' ? '' : 'hidden'}
+          onSubmit={handleLogin}
+          noValidate
         >
-          Verify Existing Account
-        </button>
-      </form>
+          <input
+            type="text"
+            id="login-username"
+            placeholder="Username"
+            autoComplete="username"
+            value={loginUsername}
+            onChange={(event) => setLoginUsername(event.target.value)}
+          />
+          <input
+            type="password"
+            id="login-password"
+            placeholder="Password"
+            autoComplete="current-password"
+            value={loginPassword}
+            onChange={(event) => setLoginPassword(event.target.value)}
+          />
+          <button className="submit-btn" type="submit">
+            Login
+          </button>
+        </form>
 
-      <div id="message" className={notice.success ? 'success' : ''}>
-        {notice.text}
+        <form
+          id="signup-form"
+          className={tab === 'signup' ? '' : 'hidden'}
+          onSubmit={handleSignup}
+          noValidate
+        >
+          <input
+            type="text"
+            id="signup-username"
+            placeholder="Username"
+            value={signupUsername}
+            onChange={(event) => setSignupUsername(event.target.value)}
+          />
+          <input
+            type="email"
+            id="signup-mail"
+            placeholder="Email"
+            value={signupMail}
+            onChange={(event) => setSignupMail(event.target.value)}
+          />
+          <input
+            type="password"
+            id="signup-password"
+            placeholder="Password"
+            value={signupPassword}
+            onChange={(event) => setSignupPassword(event.target.value)}
+          />
+          <button className="submit-btn" type="submit" disabled={signupPending}>
+            {signupPending ? 'Sending code…' : 'Create Account'}
+          </button>
+          <button
+            className="submit-btn secondary-btn"
+            type="button"
+            onClick={handleVerifyExisting}
+          >
+            Verify Existing Account
+          </button>
+        </form>
+
+        {clientId && (
+          <>
+            <div className="google-divider">
+              <span>Or</span>
+            </div>
+            <div className="google-login">
+              <div className="google-login-button">
+                <GoogleLogin
+                  onSuccess={handleGoogleSuccess}
+                  onError={() => showMessage('Google sign-in failed.')}
+                  theme="outline"
+                  size="large"
+                  type="icon"
+                  shape="circle"
+                />
+                <img
+                  className="google-logo-overlay"
+                  src="/google-logo.svg"
+                  alt=""
+                  aria-hidden="true"
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        <div id="message" className={notice.success ? 'success' : ''}>
+          {notice.text}
+        </div>
+        <p className="auth-footer">This site uses Google Analytics to count visits.</p>
       </div>
-      <p className="auth-footer">This site uses Google Analytics to count visits.</p>
     </div>
-  </div>
   );
 }

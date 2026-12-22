@@ -1,3 +1,20 @@
+# =============================================================================
+# pyproject.toml — Project configuration for the ApplyIQ chatbot backend.
+#
+# This file defines the Python project metadata and its runtime dependencies.
+# It is used by `uv` (or pip) to install the package and its required libraries.
+#
+# Sections:
+#   [project]        — Metadata (name, version, description, authors, Python
+#                      version requirement) and the list of production
+#                      dependencies needed to run the FastAPI backend.
+#   [project.scripts] — Console entry point: `chatbot = "chatbot:main"`.
+#   [build-system]   — Build backend configuration using `uv_build`.
+#
+# NOTE: Gmail OAuth and sync dependencies (google-api-python-client,
+# google-auth-oauthlib) have been removed. google-auth[requests] is retained
+# for verifying Google Sign-In ID tokens in POST /auth/google.
+# =============================================================================
 [project]
 name = "chatbot"
 version = "0.1.0"
@@ -29,9 +46,6 @@ dependencies = [
     "uvicorn>=0.54.0",
     "pandas>=3.1.2",
     "gspread>=6.2.1",
-    "google-api-python-client>=2.203.0",
-    "google-auth>=2.62.2",
-    "google-auth-oauthlib>=1.5.0",
     "cryptography>=50.0.2",
     "httpx>=0.28.1",
     "matplotlib>=3.11.2",
@@ -40,6 +54,7 @@ dependencies = [
     "langchain-community>=0.4.2",
     "langchain-tavily>=0.2.18",
     "tavily>=1.1.0",
+    "google-auth[requests]>=2.62.2",
 ]
 
 [project.scripts]

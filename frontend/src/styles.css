@@ -237,30 +237,6 @@ button.secondary-btn {
 .btn-secondary:hover,
 button.secondary-btn:hover:not(:disabled) { background: var(--bg-muted); }
 
-.btn-gmail {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: var(--radius-pill);
-  padding: 8px 14px;
-  font-weight: 500;
-  transition: background var(--transition-short), border-color var(--transition-short);
-}
-.btn-gmail:hover:not(:disabled) { background: var(--bg-muted); }
-
-/* Ensure Google brand icon stays 18x18px and is never stretched */
-.google-icon,
-button .google-icon {
-  width: 18px !important;
-  height: 18px !important;
-  flex: 0 0 18px;
-  display: block;
-}
-
-/* Primary pill submit buttons (full-width auth buttons) */
 button.submit-btn {
   background: var(--primary);
   color: #FFFFFF;
@@ -437,38 +413,6 @@ button.submit-btn:focus-visible {
   font-weight: 600;
 }
 .profile-link-name span { color: var(--text-muted); font-size: 11px; }
-
-.gmail-status {
-  display: block;
-  font-size: 12px;
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-
-.gmail-notice {
-  font-size: 13px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(23, 107, 58, 0.10);
-  color: var(--success);
-  margin-top: 10px;
-}
-.gmail-notice.error {
-  background: rgba(161, 43, 43, 0.10);
-  color: var(--danger);
-}
-
-.gmail-sync-spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(79, 107, 255, 0.35);
-  border-top-color: var(--accent-blue);
-  border-radius: 50%;
-  animation: gmail-spin 0.7s linear infinite;
-}
-@keyframes gmail-spin {
-  to { transform: rotate(360deg); }
-}
 
 /* ---------- Main / topbar ---------- */
 .main {
@@ -1527,6 +1471,47 @@ button.submit-btn:focus-visible {
 .auth-card input { width: 100%; margin: 0 0 10px; }
 .auth-card button.submit-btn { width: 100%; margin-top: 4px; }
 .auth-card form button + button { margin-top: 10px; }
+
+.google-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.google-divider::before,
+.google-divider::after {
+  content: '';
+  flex: 1;
+  border-bottom: 1px solid var(--border);
+}
+
+.google-login {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.google-login-button {
+  position: relative;
+  width: 40px;
+  height: 40px;
+}
+
+.google-logo-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
 
 .otp-inputs {
   display: grid;

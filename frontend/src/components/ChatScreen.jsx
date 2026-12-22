@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   createThread as createThreadRequest,
-  connectGmail,
   deleteUser,
   deleteLibraryFile,
   deleteThread as deleteThreadRequest,
@@ -14,7 +13,6 @@ import {
   getChartImageUrl,
   logout,
   sendChatStream as sendChatStreamRequest,
-  syncGmail,
   updateApplication,
   uploadLibraryFile,
 } from '../api.js';
@@ -59,12 +57,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const [uploadNotice, setUploadNotice] = useState({ text: '', success: false });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [threadMenuId, setThreadMenuId] = useState('');
-  const [gmailEmail, setGmailEmail] = useState('');
-  const [gmailLastSync, setGmailLastSync] = useState('');
-  const [gmailNotice, setGmailNotice] = useState({ text: '', error: false });
   const [accountNotice, setAccountNotice] = useState({ text: '', error: false });
-  const [connectingGmail, setConnectingGmail] = useState(false);
-  const [syncingGmail, setSyncingGmail] = useState(false);
   const [activeView, setActiveView] = useState('chat');
   const [profileSection, setProfileSection] = useState('account');
   const [libraryItems, setLibraryItems] = useState([]);
@@ -195,21 +188,9 @@ export default function ChatScreen({ username, onSessionEnd }) {
     getSession()
       .then(({ ok, data }) => {
         if (ok && !cancelled) {
-          setGmailEmail(data.gmail_email || '');
-          setGmailLastSync(data.last_gmail_sync || '');
         }
       })
       .catch(() => {});
-
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('gmail') === 'connected') {
-      setGmailNotice({ text: 'Gmail connected successfully.', error: false });
-      setActiveView('profile');
-      setProfileSection('account');
-      params.delete('gmail');
-      const query = params.toString();
-      window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
-    }
 
     return () => {
       cancelled = true;
@@ -727,51 +708,6 @@ export default function ChatScreen({ username, onSessionEnd }) {
     }
   }
 
-  async function handleConnectGmail() {
-    setConnectingGmail(true);
-    setGmailNotice({ text: '', error: false });
-    try {
-      const { ok, data } = await connectGmail();
-      if (!ok || !data.auth_url) {
-        setGmailNotice({ text: data.detail || data.message || 'Could not start Gmail connection.', error: true });
-        setConnectingGmail(false);
-        return;
-      }
-      window.location.assign(data.auth_url);
-    } catch {
-      setGmailNotice({ text: 'Could not reach the server to connect Gmail.', error: true });
-      setConnectingGmail(false);
-    }
-  }
-
-  async function handleSyncGmail() {
-    setSyncingGmail(true);
-    setGmailNotice({ text: '', error: false });
-    try {
-      const { ok, data } = await syncGmail();
-      if (!ok) {
-        setGmailNotice({
-          text: data.detail || data.message || 'Gmail sync failed.',
-          error: true,
-        });
-        return;
-      }
-
-      setGmailLastSync(data.last_gmail_sync || '');
-      const count = Number(data.updated_count || 0);
-      const scanned = Number(data.scanned || 0);
-      const remaining = Number(data.remaining || 0);
-      setGmailNotice({
-        text: `Sync complete: ${count} tracker ${count === 1 ? 'update' : 'updates'} from ${scanned} ${scanned === 1 ? 'email' : 'emails'}.${remaining ? ` ${remaining} more matching emails remain; click Sync Gmail again to continue.` : ''}`,
-        error: false,
-      });
-    } catch {
-      setGmailNotice({ text: 'Could not reach the server to sync Gmail.', error: true });
-    } finally {
-      setSyncingGmail(false);
-    }
-  }
-
   async function handleDeleteAccount() {
     if (!username) {
       setAccountNotice({ text: 'No account is signed in.', error: true });
@@ -883,25 +819,6 @@ export default function ChatScreen({ username, onSessionEnd }) {
               <span>Profile & settings</span>
             </span>
           </button>
-          {gmailEmail ? (
-            <button
-              className="btn btn-gmail gmail-sync-btn"
-              onClick={handleSyncGmail}
-              disabled={syncingGmail || connectingGmail}
-            >
-              {syncingGmail && <span className="gmail-sync-spinner" aria-hidden="true" />}
-              {syncingGmail ? 'Syncing Gmail…' : 'Sync Gmail'}
-            </button>
-          ) : (
-            <button
-              className="btn btn-gmail gmail-connect-btn"
-              onClick={handleConnectGmail}
-              disabled={connectingGmail}
-            >
-              <GoogleIcon />
-              {connectingGmail ? 'Connecting…' : 'Connect Gmail'}
-            </button>
-          )}
         </div>
       </aside>
 
@@ -945,7 +862,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
             <header className="profile-header">
               <div>
                 <h1 className="profile-title serif-accent">Your <em>profile</em></h1>
-                <p className="profile-subtitle">Manage your account, connected Gmail, and workspace data.</p>
+                <p className="profile-subtitle">Manage your account and workspace data.</p>
               </div>
               <nav className="profile-tabs" aria-label="Profile sections">
                 <button
@@ -975,46 +892,8 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     <h2>Account</h2>
                     <p>Signed in as @{username}</p>
                   </div>
-                  <div className="profile-setting">
-                    <div className="profile-setting-copy">
-                      <strong>Google account</strong>
-                      <span className="gmail-status">
-                        {gmailEmail ? `Connected as ${gmailEmail}` : 'Gmail is not connected'}
-                      </span>
-                      {gmailLastSync && (
-                        <span className="gmail-last-sync">
-                          Last sync: {formatGmailSyncTime(gmailLastSync)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="profile-setting-actions">
-                      <button
-                        className="btn btn-gmail gmail-connect-btn"
-                        onClick={handleConnectGmail}
-                        disabled={connectingGmail}
-                      >
-                        <GoogleIcon />
-                        {connectingGmail ? 'Connecting…' : gmailEmail ? 'Reconnect Gmail' : 'Connect Gmail'}
-                      </button>
-                      {gmailEmail && (
-                        <button
-                          className="btn btn-gmail gmail-sync-btn"
-                          onClick={handleSyncGmail}
-                          disabled={syncingGmail || connectingGmail}
-                        >
-                          {syncingGmail && <span className="gmail-sync-spinner" aria-hidden="true" />}
-                          {syncingGmail ? 'Syncing Gmail…' : 'Sync Gmail'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {gmailNotice.text && (
-                    <div className={`gmail-notice${gmailNotice.error ? ' error' : ''}`} role="status">
-                      {gmailNotice.text}
-                    </div>
-                  )}
                   {accountNotice.text && (
-                    <div className={`gmail-notice${accountNotice.error ? ' error' : ''}`} role="status">
+                    <div className={`account-notice${accountNotice.error ? ' error' : ''}`} role="status">
                       {accountNotice.text}
                     </div>
                   )}
@@ -1496,15 +1375,6 @@ export default function ChatScreen({ username, onSessionEnd }) {
   );
 }
 
-function formatGmailSyncTime(value) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
-}
-
 function hasVisibleAssistantInCurrentTurn(messages, index) {
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const previous = messages[cursor];
@@ -1665,16 +1535,5 @@ function GeneratedChart({ chartUrl, onLoad }) {
         onError={() => setChartError('This chart is no longer available. Ask me to generate it again.')}
       />
     </div>
-  );
-}
-
-function GoogleIcon() {
-  return (
-    <svg className="google-icon" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-      <path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.8 6.1-15Z" />
-      <path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4 1.9-6.9 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z" />
-      <path fill="#FBBC05" d="M12.6 27.5a12 12 0 0 1 0-7v-5.3H5.8a20 20 0 0 0 0 17.6l6.8-5.3Z" />
-      <path fill="#EA4335" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.9-5.9A19.7 19.7 0 0 0 24 4 20 20 0 0 0 5.8 15.2l6.8 5.3c1.6-4.8 6.1-8.4 11.4-8.4Z" />
-    </svg>
   );
 }

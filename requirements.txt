@@ -27,10 +27,8 @@ python-dotenv
 pypdf
 typing-extensions
 
-# Google APIs (Gmail sync + Sheets import)
-google-api-python-client
-google-auth
-google-auth-oauthlib
+# Google Sign-In token verification + Sheets import
+google-auth[requests]
 cryptography
 
 # Data import

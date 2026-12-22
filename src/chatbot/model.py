@@ -1,3 +1,18 @@
+# =============================================================================
+# model.py — SQLAlchemy ORM models for the ApplyIQ chatbot database.
+#
+# Defines the database tables used by the FastAPI backend:
+#
+#   User           — Accounts table (username, password hash, email, OTP,
+#                     verification flag).
+#   ChatThread     — Chat conversation threads, linked to a user, storing
+#                     the thread title and a JSONB array of messages.
+#   ProcessedEmail — Kept for schema compatibility (no longer written to).
+#   ApplicationUpdate — Pydantic model describing a single job application
+#                     update (company, role, status, source, date, notes).
+#
+# All models inherit from `Base` defined in `chatbot.database`.
+# =============================================================================
 from chatbot.database import Base
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, UniqueConstraint, ForeignKey
@@ -11,13 +26,13 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     username = Column(String, unique=True, index=True, nullable=False)
-    password = Column(String, nullable=False)
+    password_hash = Column("password", String, nullable=True)
     mail = Column(String, unique=True, index=True, nullable=False)
-    otp = Column(String, nullable=False)
-    is_verified = Column(Boolean, default=False)
-    gmail_refresh_token = Column(Text, nullable=True)
-    gmail_email = Column(String, nullable=True)
-    last_gmail_sync = Column(String, nullable=True)
+    otp = Column(String, nullable=False, default="")
+    is_verified = Column(Boolean, default=False, nullable=False)
+    google_sub = Column("google_id", String, unique=True, index=True, nullable=True)
+    auth_provider = Column("auth_proiver", String, nullable=False, default="local", server_default="local")
+    email_verified = Column(Boolean, default=False, nullable=False, server_default="false")
 
 
 class ChatThread(Base):
@@ -38,13 +53,9 @@ class ChatThread(Base):
 
 class ProcessedEmail(Base):
     __tablename__ = "processed_emails"
-    __table_args__ = (
-        UniqueConstraint("user_id", "gmail_msg_id", name="uq_processed_email_user_msg"),
-    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(String, index=True, nullable=False)
-    gmail_msg_id = Column(String, nullable=False)
     processed_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
 class ApplicationUpdate(BaseModel):

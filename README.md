@@ -55,7 +55,7 @@ Everything lives in a single PostgreSQL database (users, threads, memories, appl
 | Area | What was built | Result |
 |---|---|---|
 | **Performance** | Moved UI chat history into a `chat_threads.messages` JSONB column, instead of deserializing LangGraph `PostgresSaver` checkpoints on every thread switch. Legacy threads are backfilled lazily on first open. | Thread load **~3.5s → ~0.7s** (text threads) |
-| **Gmail pipeline** | OAuth2 (read-only) sync that classifies emails with Gemini into `Applied`, `Assessment`, `Rejected`, `Withdrawn` or `Ghosted`, with deduplicated upserts. | Supports **260+** tracked records |
+| **Google Sign-In** | ID-token verification with audience checking and JWT cookie merge against existing local accounts. | One-click sign-in on login / sign up |
 | **Embeddings** | Throttled `gemini-embedding-001` (768-dim) ingestion in batches of 80 chunks via `embed_documents`. | Stays inside Gemini's 100 RPM free-tier limit (no 429s) |
 | **Analytics** | Chart tool built on PostgreSQL, Pandas, Matplotlib and Seaborn that renders PNGs and serves them through FastAPI `StaticFiles`. | Charts appear inline in chat |
 
@@ -198,10 +198,8 @@ SMTP_EMAIL=verified-sender@example.com
 
 ENV=production
 
-# Optional: Gmail inbox sync
-GOOGLE_CLIENT_ID=your-google-oauth-client-id
-GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
-GMAIL_REDIRECT_URI=http://127.0.0.1:8000/auth/gmail/callback
+# Google Sign-In (OAuth 2.0 Web client ID; served to the frontend via GET /config)
+GOOGLE_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.com
 
 # Optional: Google Sheets import
 GOOGLE_APPLICATION_CREDENTIALS=credentials/google-sheets-service-account.json
@@ -248,8 +246,10 @@ For frontend hot reload, run `npm run dev` inside `frontend/`. Vite serves on `h
 | `POST` | `/signup` | — | Creates an account and sends an OTP email |
 | `POST` | `/verify-otp` | — | Verifies the OTP and sets the auth cookie |
 | `POST` | `/login` | — | Logs in and sets the JWT cookie |
+| `GET` | `/config` | — | Public runtime config (Google OAuth client ID) |
+| `POST` | `/auth/google` | — | Verifies a Google ID token and sets the JWT cookie |
 | `POST` | `/logout` | — | Clears the auth cookie |
-| `GET` | `/me` | 🍪 | Current user and Gmail sync metadata |
+| `GET` | `/me` | 🍪 | Current user |
 | `POST` | `/chat` | 🍪 | Sends a message (optional attachment); returns the agent reply and chart URL |
 | `POST` | `/library/upload` | 🍪 | Uploads, chunks, embeds and indexes a PDF or TXT file |
 | `GET` | `/library` | 🍪 | Lists the user's indexed documents |
@@ -258,9 +258,6 @@ For frontend hot reload, run `npm run dev` inside `frontend/`. Vite serves on `h
 | `GET` | `/threads` | 🍪 | Lists the user's threads |
 | `GET` | `/history/{thread_id}` | 🍪 | Conversation history, including chart URLs |
 | `DELETE` | `/user/{user_id}` | 🍪 | Deletes the account and all associated records |
-| `GET` | `/auth/gmail/connect` | 🍪 | Starts the Gmail OAuth2 consent flow |
-| `GET` | `/auth/gmail/callback` | — | Handles the OAuth2 callback and stores the refresh token |
-| `POST` | `/gmail/sync` | 🍪 | Ingests and classifies new job-application emails |
 
 🍪 = requires the `access_token` cookie.
 
@@ -289,11 +286,10 @@ For frontend hot reload, run `npm run dev` inside `frontend/`. Vite serves on `h
 │       └── utils/                # Markdown renderer, text/chart normalization
 │
 └── src/chatbot/
-    ├── api.py                    # Routes, auth, Gmail sync
+    ├── api.py                    # Routes, auth, Google Sign-In
     ├── config.py                 # Environment configuration
     ├── database.py               # SQLAlchemy engine and sessions
     ├── date_utils.py             # Application date normalization
-    ├── gmail_oauth.py            # Encrypted Gmail OAuth state helpers
     ├── job_application_merge.py  # Dedupe and merge logic
     ├── model.py                  # SQLAlchemy models
     ├── llm_model.py              # LangGraph agent and LLM fallback
@@ -324,8 +320,7 @@ uvicorn src.chatbot.api:app --host 0.0.0.0 --port $PORT
 | `JWT_SECRET_KEY` | Signs JWT auth cookies |
 | `BREVO_API_KEY` | OTP email delivery |
 | `SMTP_EMAIL` | Verified sender address |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Gmail OAuth2 *(optional)* |
-| `GMAIL_REDIRECT_URI` | Gmail OAuth2 callback URL *(optional)* |
+| `GOOGLE_CLIENT_ID` | Google Sign-In OAuth 2.0 client ID (served to the frontend at runtime via `GET /config`) *(optional)* |
 | `ENV` | `production` enables `Secure` cookies on HTTPS |
 | `LANGSMITH_TRACING` / `LANGSMITH_API_KEY` | LangSmith tracing *(optional)* |
 
@@ -353,5 +348,5 @@ uvicorn src.chatbot.api:app --host 0.0.0.0 --port $PORT
 | Embeddings and vectors | `gemini-embedding-001`, PostgreSQL, pgvector |
 | Data and charts | Pandas, NumPy, Matplotlib, Seaborn |
 | Auth | JWT cookies, Brevo OTP |
-| Integrations | Gmail OAuth2, Google Sheets |
+| Integrations | Google Sign-In, Google Sheets |
 | Deployment | Docker, Render, Railway, Fly.io, Hugging Face Spaces |
