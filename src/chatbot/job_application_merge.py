@@ -1,3 +1,20 @@
+# =============================================================================
+# job_application_merge.py — Helper logic for merging job application records.
+#
+# Provides functions for normalizing company names, detecting whether two
+# company references refer to the same employer, matching applications against
+# user-supplied filters, computing status ranks, and merging job application
+# notes. Previously supported tagging notes as "[Gmail] ..." when the source
+# was Gmail sync; that Gmail integration has been removed and notes are now
+# stored plainly without a source prefix.
+#
+# Functions:
+#   normalize_company_name      — Strip legal suffixes and lowercase a company name.
+#   companies_match             — fuzzy-compare two company names.
+#   application_matches_delete_filters — check if an application matches delete criteria.
+#   status_rank                 — numeric rank of an application status.
+#   merge_job_notes             — append new notes to existing notes (no Gmail prefix).
+# =============================================================================
 import re
 
 from src.chatbot.date_utils import normalize_tracker_date
@@ -97,22 +114,16 @@ def status_rank(status: str) -> int:
     return _STATUS_RANKS.get(status.strip().casefold(), 0)
 
 
-def should_update_gmail_status(existing_status: str, new_status: str) -> bool:
-    return status_rank(new_status) >= status_rank(existing_status)
-
-
 def merge_job_notes(
     existing_notes: str | None,
     incoming_notes: str | None,
-    *,
-    from_gmail: bool,
 ) -> str | None:
     existing = (existing_notes or "").strip()
     incoming = (incoming_notes or "").strip()
     if not incoming:
         return existing or None
 
-    note = f"[Gmail] {incoming}" if from_gmail else incoming
+    note = incoming
     if not existing:
         return note
 
