@@ -83,7 +83,7 @@ export default function OtpScreen({ username, onBack, onVerified }) {
   return (
     <div className="container" id="otp-container">
       <div className="auth-card">
-        <div className="auth-brand">ApplyIQ</div>
+        <div className="auth-brand">Holkar</div>
         <h2>Verify Your Account</h2>
       <p className="subtitle">
         Enter the 4-digit code sent to the email for{' '}

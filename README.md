@@ -1,6 +1,6 @@
 <div align="center">
 
-# ApplyIQ
+# Holkar
 
 **An AI career workspace that tracks your job applications, reads your résumés and JDs, and answers questions about your own search.**
 
@@ -18,7 +18,7 @@
 
 </div>
 
-<!-- Add a screenshot or demo GIF here, e.g. ![ApplyIQ demo](docs/demo.gif) -->
+<!-- Add a screenshot or demo GIF here, e.g. ![Holkar demo](docs/demo.gif) -->
 
 ---
 
@@ -39,7 +39,7 @@
 
 ## Overview
 
-ApplyIQ is a full-stack job application tracker and AI career assistant built with **FastAPI, React, PostgreSQL and LangGraph**. Users can:
+Holkar is a full-stack job application tracker and AI career assistant built with **FastAPI, React, PostgreSQL and LangGraph**. Named after Queen Ahilyabai Holkar of Indore — a Holkar queen of India remembered for wise, people-first leadership. Users can:
 
 - Chat with a stateful agent (**Gemini 2.5 Flash**, with an optional local Ollama fallback) that remembers them across conversations
 - Upload résumés and job descriptions and ask questions grounded in those documents
@@ -174,12 +174,12 @@ CREATE EXTENSION IF NOT EXISTS vector;
 Or run it locally with Docker:
 
 ```bash
-docker run --name applyiq-pg \
+docker run --name holkar-pg \
   -e POSTGRES_PASSWORD=postgres \
   -p 5432:5432 \
   -d pgvector/pgvector:pg17
 
-docker exec applyiq-pg \
+docker exec holkar-pg \
   psql -U postgres \
   -c "CREATE EXTENSION IF NOT EXISTS vector;"
 ```

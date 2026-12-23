@@ -1,5 +1,5 @@
 // =============================================================================
-// api.js — Frontend API client for the ApplyIQ chatbot.
+// api.js — Frontend API client for the Holkar chatbot.
 //
 // Thin wrapper around `fetch` that talks to the FastAPI backend. All functions
 // send credentials (cookies) so the session cookie is forwarded automatically.
@@ -47,9 +47,11 @@ function createChatError(payload, fallback = CHAT_ERROR_FALLBACK) {
 }
 
 async function request(path, options = {}) {
+  const { cache, ...fetchOptions } = options;
   const response = await fetch(`${API_URL}${path}`, {
     credentials: 'include',
-    ...options,
+    cache: cache ?? 'no-store',
+    ...fetchOptions,
   });
   const responseBody = await response.text();
   const contentType = response.headers.get('content-type') || '';

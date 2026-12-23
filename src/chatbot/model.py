@@ -1,5 +1,5 @@
 # =============================================================================
-# model.py — SQLAlchemy ORM models for the ApplyIQ chatbot database.
+# model.py — SQLAlchemy ORM models for the Holkar chatbot database.
 #
 # Defines the database tables used by the FastAPI backend:
 #

@@ -92,7 +92,7 @@ export default function AuthScreen({
   return (
     <div className="container" id="auth-container">
       <div className="auth-card">
-        <div className="auth-brand">ApplyIQ</div>
+        <div className="auth-brand">Holkar</div>
         <h2 className="serif-accent">
           Your job search, <em>organized.</em>
         </h2>
@@ -207,7 +207,7 @@ export default function AuthScreen({
                 />
                 <img
                   className="google-logo-overlay"
-                  src="/google-logo.svg"
+                  src={`${import.meta.env.BASE_URL}google-logo.svg`}
                   alt=""
                   aria-hidden="true"
                 />

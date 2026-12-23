@@ -84,12 +84,25 @@ export default function ChatScreen({ username, onSessionEnd }) {
   const libraryFileInputRef = useRef(null);
   const startedRef = useRef(false);
   const historyRequestRef = useRef(0);
+  const forceScrollRef = useRef(true);
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
-  function scrollChatToBottom() {
+  function isNearBottom(element, threshold = 96) {
+    return element.scrollHeight - element.scrollTop - element.clientHeight <= threshold;
+  }
+
+  function updateScrollDownVisibility() {
+    const chatBox = chatBoxRef.current;
+    if (!chatBox) return;
+    setShowScrollDown(!isNearBottom(chatBox));
+  }
+
+  function scrollChatToBottom(behavior = 'auto') {
     requestAnimationFrame(() => {
       const chatBox = chatBoxRef.current;
       if (chatBox) {
-        chatBox.scrollTop = chatBox.scrollHeight;
+        chatBox.scrollTo({ top: chatBox.scrollHeight, behavior });
+        setShowScrollDown(false);
       }
     });
   }
@@ -199,8 +212,13 @@ export default function ChatScreen({ username, onSessionEnd }) {
 
   useEffect(() => {
     const chatBox = chatBoxRef.current;
-    if (chatBox) {
-      chatBox.scrollTop = chatBox.scrollHeight;
+    if (!chatBox) return;
+    // Follow latest messages by default (and after thread loads / local sends).
+    if (forceScrollRef.current || isNearBottom(chatBox, 140)) {
+      forceScrollRef.current = false;
+      scrollChatToBottom('auto');
+    } else {
+      setShowScrollDown(true);
     }
   }, [messages]);
 
@@ -217,7 +235,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
     if (!inputElement) return;
 
     inputElement.style.height = 'auto';
-    inputElement.style.height = `${Math.min(inputElement.scrollHeight, 200)}px`;
+    inputElement.style.height = `${Math.min(inputElement.scrollHeight, 160)}px`;
   }, [input]);
 
   function addMessage(message) {
@@ -480,6 +498,8 @@ export default function ChatScreen({ username, onSessionEnd }) {
   async function openThread(threadId) {
     setCurrentThreadId(threadId);
     setMessages([]);
+    forceScrollRef.current = true;
+    setShowScrollDown(false);
 
     const requestId = historyRequestRef.current + 1;
     historyRequestRef.current = requestId;
@@ -527,6 +547,8 @@ export default function ChatScreen({ username, onSessionEnd }) {
       setCurrentThreadId(data.thread_id);
       setInput('');
       setMessages([]);
+      forceScrollRef.current = true;
+      setShowScrollDown(false);
 
       const list = await refreshThreads();
       if (list) {
@@ -581,6 +603,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
         content: hasText ? message : `📎 ${fileToSend.name}`,
         attachmentName: hasText && fileToSend ? fileToSend.name : '',
       });
+      forceScrollRef.current = true;
     }
     if (overrideMessage === null) {
       setInput('');
@@ -837,7 +860,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
           >
             ☰
           </button>
-          <span className="title">ApplyIQ</span>
+          <span className="title">Holkar</span>
           <div className="top-tabs" aria-label="View">
             <button
               className={`top-tab${activeView === 'chat' ? ' active' : ''}`}
@@ -916,35 +939,55 @@ export default function ChatScreen({ username, onSessionEnd }) {
 
         {activeView === 'chat' ? (
           <>
-            <div id="chat-box" ref={chatBoxRef}>
-              {messages.length === 0 && (
-                <div className="empty-state" id="empty-state">
-                  <div className="hero">What can I help with?</div>
-                  Attach an <b>image</b>, <b>PDF</b>, or <b>text file</b> using the 📎 button,
-                  add a message, and send.
-                </div>
-              )}
+            <div className="chat-scroll-wrap">
+              <div id="chat-box" ref={chatBoxRef} onScroll={updateScrollDownVisibility}>
+                {messages.length === 0 && (
+                  <div className="empty-state" id="empty-state">
+                    <div className="hero">What can I help with?</div>
+                    Attach an <b>image</b>, <b>PDF</b>, or <b>text file</b> using the 📎 button,
+                    add a message, and send.
+                  </div>
+                )}
 
-              {messages.map((message, index) => (
-                <MessageRow
-                  key={message.id}
-                  message={message}
-                  continuedAssistant={
-                    isAssistantRole(message.role) &&
-                    hasVisibleAssistantInCurrentTurn(messages, index)
-                  }
-                  onResend={(content) => sendChat(content, false)}
-                  onRetry={handleRetry}
-                  onChartLoad={scrollChatToBottom}
-                />
-              ))}
+                {messages.map((message, index) => (
+                  <MessageRow
+                    key={message.id}
+                    message={message}
+                    continuedAssistant={
+                      isAssistantRole(message.role) &&
+                      hasVisibleAssistantInCurrentTurn(messages, index)
+                    }
+                    onResend={(content) => sendChat(content, false)}
+                    onRetry={handleRetry}
+                    onChartLoad={() => {
+                      const chatBox = chatBoxRef.current;
+                      if (forceScrollRef.current || (chatBox && isNearBottom(chatBox, 140))) {
+                        scrollChatToBottom('auto');
+                      } else {
+                        updateScrollDownVisibility();
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+              {showScrollDown && (
+                <button
+                  type="button"
+                  className="scroll-down-btn"
+                  onClick={() => scrollChatToBottom('smooth')}
+                  aria-label="Scroll to latest message"
+                  title="Scroll to latest"
+                >
+                  <span className="material-symbols-outlined" aria-hidden="true">arrow_downward</span>
+                </button>
+              )}
             </div>
 
             <div className="chat-footer">
               {file && (
                 <div className="file-chip" id="file-chip">
                   <span>📎</span>
-                  <span id="file-name-display">{file.name}</span>
+                  <span id="file-name-display" title={file.name}>{file.name}</span>
                   <span className="file-chip-hint">Sent with your message</span>
                   <button className="chip-x" onClick={clearFile} aria-label="Remove file">
                     ✕
@@ -1027,7 +1070,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                     </span>
                     {libraryUploading ? 'Uploading…' : 'Upload file'}
                   </button>
-                  <button className="library-refresh-btn" onClick={loadLibrary} disabled={libraryLoading}>
+                  <button className="library-refresh-btn" onClick={() => loadLibrary()} disabled={libraryLoading}>
                     <span className="material-symbols-outlined" aria-hidden="true">
                       refresh
                     </span>
@@ -1115,7 +1158,7 @@ export default function ChatScreen({ username, onSessionEnd }) {
                 <div className="library-header-buttons">
                   <button
                     className="library-refresh-btn"
-                    onClick={loadApplications}
+                    onClick={() => loadApplications()}
                     disabled={applicationsLoading}
                   >
                     {applicationsLoading ? 'Loading…' : 'Refresh'}

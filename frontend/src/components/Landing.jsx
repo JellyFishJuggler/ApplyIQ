@@ -54,7 +54,7 @@ export default function Landing({ onLoginSuccess }) {
     <div className="landing-page">
       <nav className="landing-nav">
         <div className="nav-brand" onClick={openLogin} role="button" tabIndex={0}>
-          ApplyIQ
+          Holkar
         </div>
         <div className="nav-links">
           <a href="#demo" className="nav-link">Demo</a>
@@ -82,12 +82,12 @@ export default function Landing({ onLoginSuccess }) {
         {/* Hero */}
         <section className="hero-section" id="hero">
           <div className="hero-content">
-            <span className="hero-label">AI JOB SEARCH WORKSPACE</span>
+            <span className="hero-label">AI JOB SEARCH WORKSPACE · NAMED AFTER AHILYA BAI HOLKAR</span>
             <h1 className="hero-title serif-accent">
               Your job search, <em>organized.</em>
             </h1>
             <p className="hero-subtext">
-              Track every application, sync replies from your inbox, and chat
+              Holkar helps you track every application, sync replies from your inbox, and chat
               with your resume and job descriptions.
             </p>
             <div className="hero-actions">
@@ -207,8 +207,8 @@ export default function Landing({ onLoginSuccess }) {
         <footer className="landing-footer">
           <div className="footer-content">
             <div className="footer-brand">
-              <div className="footer-logo">ApplyIQ</div>
-              <div className="footer-wordmark">ApplyIQ</div>
+              <div className="footer-logo">Holkar</div>
+              <div className="footer-wordmark">Holkar</div>
             </div>
             <div className="footer-links">
               <a

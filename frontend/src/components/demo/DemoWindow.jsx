@@ -72,7 +72,7 @@ function ChatTab() {
       id: 'msg-0',
       role: 'assistant',
       content:
-        'Welcome to the ApplyIQ demo! Click a suggestion chip or type your own question.',
+        'Welcome to the Holkar demo! Click a suggestion chip or type your own question.',
     },
   ]);
   const [input, setInput] = useState('');
@@ -385,7 +385,7 @@ export default function DemoWindow({ onSignup }) {
           <span className="demo-light green" aria-hidden="true" />
         </div>
         <div className="demo-title-group">
-          <span className="demo-window-title">ApplyIQ</span>
+          <span className="demo-window-title">Holkar</span>
           <span className="demo-badge">Sample data</span>
         </div>
         <div>

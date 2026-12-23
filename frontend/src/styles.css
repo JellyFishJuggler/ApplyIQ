@@ -1,5 +1,5 @@
 /* ============================================================
-   ApplyIQ — design tokens
+   Holkar — design tokens
    Light theme is the default. The dark theme redefines the
    same variables under [data-theme="dark"].
    ============================================================ */
@@ -304,9 +304,10 @@ button.submit-btn:focus-visible {
 .thread-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
 .thread-item { flex: 0 0 auto; width: 100%; }
-.thread-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.thread-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
 .thread-chip {
   width: 100%;
+  min-width: 0;
   text-align: left;
   background: transparent;
   border: 1px solid transparent;
@@ -431,12 +432,15 @@ button.submit-btn:focus-visible {
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+  min-width: 0;
 }
 .topbar .title {
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text);
+  white-space: nowrap;
+  min-width: 0;
 }
 .menu-btn {
   display: none;
@@ -463,6 +467,12 @@ button.submit-btn:focus-visible {
 }
 
 /* ---------- Chat box ---------- */
+.chat-scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
 #chat-box {
   flex: 1;
   min-height: 0;
@@ -476,6 +486,25 @@ button.submit-btn:focus-visible {
 }
 #chat-box::-webkit-scrollbar { width: 8px; }
 #chat-box::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+.scroll-down-btn {
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 18px rgba(11, 11, 18, 0.12);
+  z-index: 5;
+}
+.scroll-down-btn:hover { background: var(--bg-muted); }
+.scroll-down-btn .material-symbols-outlined { width: 20px; height: 20px; font-size: 20px; }
 
 .empty-state {
   margin: 0 auto;
@@ -744,8 +773,13 @@ button.submit-btn:focus-visible {
   transition: all var(--transition-short);
 }
 .resend-btn { align-self: flex-end; opacity: 0; }
-.msg-row.user:hover .resend-btn { opacity: 1; }
+.msg-row.user:hover .resend-btn,
+.msg-row.user:focus-within .resend-btn { opacity: 1; }
 .resend-btn:hover { border-color: var(--accent-blue); color: var(--text); }
+
+@media (hover: none), (max-width: 760px) {
+  .resend-btn { opacity: 1; }
+}
 .retry-btn { color: var(--danger); border-color: rgba(161, 43, 43, 0.35); margin-left: 8px; }
 .retry-btn:hover { background: rgba(161, 43, 43, 0.12); border-color: var(--danger); }
 
@@ -767,6 +801,7 @@ button.submit-btn:focus-visible {
   margin-bottom: 8px;
   font-size: 13px;
   color: var(--text);
+  min-width: 0;
 }
 #file-name-display {
   flex: 1;
@@ -777,6 +812,13 @@ button.submit-btn:focus-visible {
   color: var(--text);
 }
 .file-chip-hint { color: var(--text-muted); font-size: 11.5px; white-space: nowrap; }
+
+@media (max-width: 520px) {
+  .file-chip { flex-wrap: wrap; gap: 6px 10px; }
+  #file-name-display { order: 2; flex-basis: 100%; }
+  .file-chip-hint { order: 3; white-space: normal; }
+  .chip-x { margin-left: auto; }
+}
 .chip-x {
   background: transparent;
   border: none;
@@ -798,12 +840,12 @@ button.submit-btn:focus-visible {
 
 .composer {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  padding: 6px 8px 6px 14px;
+  border-radius: 24px;
+  padding: 8px 8px 8px 14px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
   transition: border-color var(--transition), box-shadow var(--transition);
 }
@@ -837,14 +879,16 @@ button.submit-btn:focus-visible {
   font: inherit;
   font-size: 14.5px;
   line-height: 1.5;
-  padding: 6px 4px;
-  max-height: 140px;
+  padding: 8px 4px;
+  min-height: 24px;
+  max-height: 160px;
+  overflow-y: auto;
 }
 #chat-input::placeholder { color: var(--text-muted); }
 .send-btn {
   width: 36px;
   height: 36px;
-  flex-shrink: 0;
+  flex: 0 0 36px;
   padding: 0;
   border-radius: 50%;
   border: none;
@@ -855,6 +899,7 @@ button.submit-btn:focus-visible {
   cursor: pointer;
   display: grid;
   place-items: center;
+  align-self: flex-end;
   transition: opacity var(--transition-short), transform var(--transition-short);
 }
 .send-btn:hover { opacity: 0.9; transform: scale(1.02); }
@@ -884,8 +929,18 @@ button.submit-btn:focus-visible {
     background: var(--surface);
     padding-top: max(10px, env(safe-area-inset-top));
     border-bottom: 1px solid var(--border);
+    gap: 8px;
   }
   .menu-btn { display: block; }
+  .topbar .title { font-size: 16px; }
+  .top-tabs {
+    gap: 2px;
+    padding: 2px;
+  }
+  .top-tab {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
   .backdrop.show {
     display: block;
     position: fixed;
@@ -899,6 +954,13 @@ button.submit-btn:focus-visible {
   }
 }
 
+@media (max-width: 420px) {
+  .topbar { padding-left: 10px; padding-right: 10px; gap: 6px; }
+  .topbar .title { display: none; }
+  .top-tabs { margin-left: auto; }
+  .top-tab { padding: 6px 9px; }
+}
+
 /* ---------- Top tabs ---------- */
 .top-tabs {
   margin-left: auto;
@@ -908,6 +970,7 @@ button.submit-btn:focus-visible {
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   padding: 3px;
+  flex: 0 0 auto;
 }
 .top-tab {
   background: transparent;
@@ -918,6 +981,7 @@ button.submit-btn:focus-visible {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: color var(--transition-short), background var(--transition-short);
 }
 .top-tab:hover { color: var(--text); }
@@ -950,6 +1014,7 @@ button.submit-btn:focus-visible {
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
+  min-width: 0;
 }
 .applications-search {
   flex: 1 1 260px;
@@ -961,6 +1026,7 @@ button.submit-btn:focus-visible {
   flex: 1 1 260px;
   min-width: 200px;
   width: 100%;
+  max-width: 100%;
 }
 .app-search-icon {
   position: absolute;
@@ -973,8 +1039,8 @@ button.submit-btn:focus-visible {
   color: var(--text-muted);
   pointer-events: none;
 }
-.applications-search {
-  padding-left: 36px;
+.app-search-wrap > .applications-search {
+  padding-left: 40px;
 }
 .applications-filter {
   padding: 8px 12px;
@@ -1014,6 +1080,7 @@ button.submit-btn:focus-visible {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   overflow: auto;
+  max-width: 100%;
 }
 .applications-table {
   width: 100%;
@@ -1147,8 +1214,13 @@ button.submit-btn:focus-visible {
   margin-top: 14px;
   color: var(--text-muted);
   font-size: 13px;
+  flex-wrap: wrap;
+  text-align: center;
 }
 .application-page-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
@@ -1156,6 +1228,7 @@ button.submit-btn:focus-visible {
   border-radius: var(--radius-pill);
   font-size: 13px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background var(--transition-short), border-color var(--transition-short);
 }
 .application-page-btn:hover:not(:disabled) { background: var(--bg-muted); }
@@ -1181,10 +1254,11 @@ button.submit-btn:focus-visible {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 16px;
+  min-width: 0;
 }
-.library-header-buttons { display: flex; gap: 8px; flex-shrink: 0; }
-.library-title { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 4px; }
-.library-subtitle { font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+.library-header-buttons { display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+.library-title { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 4px; overflow-wrap: anywhere; }
+.library-subtitle { font-size: 13px; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
 
 .library-upload-btn {
   display: inline-flex;
@@ -1337,9 +1411,9 @@ button.submit-btn:focus-visible {
 
 /* ---------- Profile / settings ---------- */
 .profile-view { flex: 0 0 auto; padding: 24px 28px 0; }
-.profile-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
-.profile-title { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; }
-.profile-subtitle { margin: 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.55; }
+.profile-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; min-width: 0; }
+.profile-title { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.profile-subtitle { margin: 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .profile-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 24px; }
 .profile-tab {
   padding: 9px 14px;
@@ -1598,14 +1672,17 @@ button.submit-btn:focus-visible {
   align-items: center;
   gap: 10px;
   white-space: nowrap;
+  min-width: 0;
+  justify-content: center;
 }
-.demo-title-bar > div:last-child { justify-self: end; }
+.demo-title-bar > div:last-child { justify-self: end; min-width: 0; }
 
 .demo-window-title {
   font-weight: 700;
   font-size: 14px;
   letter-spacing: -0.01em;
   color: var(--text);
+  min-width: 0;
 }
 
 .demo-badge {
@@ -1617,6 +1694,7 @@ button.submit-btn:focus-visible {
   border: 1px solid rgba(79, 107, 255, 0.3);
   font-weight: 600;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .demo-reset-btn {
@@ -1710,6 +1788,7 @@ button.submit-btn:focus-visible {
   min-width: 0;
   font-size: 12px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .demo-footer-signup {
@@ -2042,6 +2121,7 @@ button.submit-btn:focus-visible {
 }
 .demo-apps-table-wrap {
   flex: 1;
+  min-height: 0;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -2267,12 +2347,14 @@ button.submit-btn:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex: 0 0 auto;
 }
 .nav-text-link {
   font-size: 14px;
   font-weight: 500;
   color: var(--text);
   text-decoration: none;
+  white-space: nowrap;
 }
 .nav-text-link:hover { text-decoration: underline; }
 
@@ -2297,12 +2379,13 @@ button.submit-btn:focus-visible {
   margin-bottom: 16px;
 }
 .hero-title {
-  font-size: 64px;
+  font-size: clamp(36px, 7vw, 64px);
   font-weight: 600;
   letter-spacing: -0.03em;
   color: var(--text);
   line-height: 1.1;
   margin: 0 0 16px;
+  overflow-wrap: anywhere;
 }
 .hero-subtext {
   font-size: 16px;
@@ -2369,8 +2452,8 @@ button.submit-btn:focus-visible {
   margin: 0 auto;
 }
 .feature-card {
-  flex: 1;
-  min-width: 240px;
+  flex: 1 1 240px;
+  min-width: 0;
   max-width: 320px;
   padding: 32px 24px;
   background: var(--surface);
@@ -2407,7 +2490,6 @@ button.submit-btn:focus-visible {
 }
 .how-list {
   list-style: none;
-  margin: 0;
   padding: 0;
   max-width: 900px;
   margin: 0 auto;
@@ -2423,15 +2505,18 @@ button.submit-btn:focus-visible {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface);
+  min-width: 0;
 }
 .how-number {
   font-size: 14px;
   font-weight: 700;
   color: var(--text-muted);
   min-width: 40px;
+  flex: 0 0 auto;
 }
 .how-content {
   flex: 1;
+  min-width: 0;
 }
 .how-title {
   font-size: 15px;
@@ -2585,7 +2670,7 @@ button.submit-btn:focus-visible {
   background: transparent;
   box-shadow: none;
 }
-.auth-modal .auth-brand { margin: 0 32px 14px 0; }
+.auth-modal .auth-brand { margin: 0 40px 14px 0; }
 .auth-modal .auth-card h2 { margin: 0 0 12px; }
 .auth-modal .auth-card .subtitle { margin: 0 0 20px; }
 .auth-modal .tab {
@@ -2610,13 +2695,14 @@ button.submit-btn:focus-visible {
   top: 12px;
   right: 12px;
   border: none;
-  background: none;
+  background: var(--surface);
   color: var(--text-muted);
   font-size: 18px;
   cursor: pointer;
   padding: 4px;
   border-radius: 6px;
-  z-index: 1;
+  z-index: 2;
+  line-height: 0;
 }
 .auth-modal-close:hover { color: var(--text); background: var(--bg-muted); }
 .auth-modal-close:focus-visible {

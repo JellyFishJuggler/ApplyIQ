@@ -1,5 +1,5 @@
 # =============================================================================
-# pyproject.toml — Project configuration for the ApplyIQ chatbot backend.
+# pyproject.toml — Project configuration for the Holkar chatbot backend.
 #
 # This file defines the Python project metadata and its runtime dependencies.
 # It is used by `uv` (or pip) to install the package and its required libraries.
